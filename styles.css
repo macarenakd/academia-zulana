@@ -149,6 +149,26 @@ dialog h2::after { content: ""; display: block; width: 24px; height: 2px; backgr
 dialog .card { box-shadow: none; }
 .modal-actions { display: flex; justify-content: flex-end; gap: 10px; margin-top: 26px; }
 
+/* ---------- Alumno: formulario online y ficha ---------- */
+.form-sub { margin: 26px 0 14px; color: var(--bordo); font-size: 18px; font-weight: 500; }
+.online-btn { width: 100%; border-style: dashed; }
+.online-res:empty { display: none; }
+.online-res { margin-top: 10px; display: grid; gap: 8px; }
+.online-res p { margin: 0; }
+.online-opt { display: flex; flex-direction: column; align-items: flex-start; text-align: left; gap: 2px; border-radius: 12px; }
+.online-opt span { font-weight: 400; font-size: 13px; color: var(--gris); }
+.online-ok { color: var(--ok); }
+.datos { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 10px 18px; margin: 0 0 18px; }
+.datos dt { font-size: 12px; color: var(--gris); text-transform: uppercase; letter-spacing: .4px; }
+.datos dd { margin: 2px 0 0; }
+.pasos summary { cursor: pointer; color: var(--bordo); font-weight: 500; padding: 8px 0; }
+.pasos ol { padding-left: 20px; line-height: 1.55; }
+.pasos li { margin-bottom: 8px; }
+#cfg-script { font-family: ui-monospace, Menlo, monospace; font-size: 12px; }
+
+.card-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 8px; }
+.card-head h2 { margin: 0; }
+
 /* ---------- Misc ---------- */
 .muted { color: var(--gris); font-size: 13px; }
 .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 24px; }
@@ -287,6 +307,8 @@ body { overflow-wrap: anywhere; }
   .modal-actions:has(#modal-cancel[style*="none"]) { grid-template-columns: 1fr; }
 
   .ins-card .btn.link { padding: 8px 10px; }
+  .datos { grid-template-columns: 1fr 1fr; }
+  #cfg-script { font-size: 12px; }
 
   .toast {
     bottom: calc(84px + env(safe-area-inset-bottom)); max-width: calc(100vw - 32px);

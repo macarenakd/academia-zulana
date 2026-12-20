@@ -14,6 +14,9 @@ const defaultData = () => ({
 });
 
 let db = load();
+// Inscripciones cargadas antes de los aumentos automáticos: su cuota ya está al día, aumentan desde ahora
+db.inscripciones.forEach((i) => { if (!i.creada) i.creada = today(); });
+if (!db.config.formClave) { db.config.formClave = [...crypto.getRandomValues(new Uint8Array(12))].map((b) => b.toString(16).padStart(2, "0")).join(""); save(); }
 let currentView = "panel";
 const ui = { alumnosQ: "", pagosMes: "", cuotasFiltro: "todas", cuotasQ: "" };
 
@@ -51,6 +54,51 @@ const cmpPeriod = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
 const alumnoById = (id) => db.alumnos.find((a) => a.id === id);
 const cursoById = (id) => db.cursos.find((c) => c.id === id);
 const inscById = (id) => db.inscripciones.find((i) => i.id === id);
+const esLibre = (c) => c?.tipoHorario === "libre";
+const cursoLabel = (c) => (c ? `${c.nombre}${!esLibre(c) && c.horario ? ` — ${c.horario}` : ""}` : "?");
+// Nombre de una inscripción: curso + horario (el del curso, o el que eligió el alumno si el horario es libre)
+const insLabel = (i) => {
+  const c = cursoById(i?.cursoId);
+  if (!c) return "?";
+  return esLibre(c) ? `${c.nombre}${i.horario ? ` — ${i.horario}` : ""}` : cursoLabel(c);
+};
+const cursosOptions = (vacio) => (vacio ? `<option value="">${vacio}</option>` : "") +
+  [...db.cursos].sort((x, y) => cursoLabel(x).localeCompare(cursoLabel(y))).map((c) => `<option value="${c.id}">${esc(cursoLabel(c))}</option>`).join("");
+// Campo "horario elegido" que aparece solo si el curso elegido tiene horario libre
+const campoHorario = (id, valor = "") => `<div class="field full" id="${id}" hidden><label>Horario elegido por el alumno (opcional)</label>
+  <input name="horario" value="${esc(valor)}" placeholder="Ej: Lunes y miércoles de 9 a 15 h"><p class="muted" style="margin:6px 0 0">Este curso no tiene horario fijo. Si todavía no lo eligió, dejalo vacío y completalo después desde su ficha.</p></div>`;
+const MEDIOS_PAGO = ["Efectivo", "Transferencia", "Mercado Pago", "Tarjeta de débito", "Tarjeta de crédito"];
+// Precios de la inscripción: cada alumno puede tener su propia cuota y matrícula (promociones, aumentos)
+const camposPrecio = (p) => `
+  ${field("Cuota mensual acordada *", `<input name="cuotaMensual" id="${p}-cuota" type="number" min="0" inputmode="numeric">`)}
+  ${field("Valor de la inscripción (matrícula)", `<input name="matricula" id="${p}-mat" type="number" min="0" inputmode="numeric">`)}
+  <p class="muted full" style="margin:-4px 0 0">Se completan con el precio actual del curso. Cambialos si este alumno tiene otro precio o una promoción.</p>
+  ${field("¿Pagó la inscripción?", `<select name="pagoMatricula" id="${p}-pagomat"><option value="">No, queda pendiente</option><option value="si">Sí, la pagó ahora</option></select>`)}
+  <div class="field" id="${p}-medio-wrap" hidden><label>Medio de pago</label><select name="medioMatricula">${MEDIOS_PAGO.map((m) => `<option>${m}</option>`).join("")}</select></div>`;
+function bindPrecios(p, cursoSelect) {
+  const pm = document.getElementById(`${p}-pagomat`), mw = document.getElementById(`${p}-medio-wrap`), mat = document.getElementById(`${p}-mat`);
+  const syncPago = () => { const sinMat = !(Number(mat.value) > 0); if (sinMat) pm.value = ""; pm.disabled = sinMat; mw.hidden = pm.value !== "si"; };
+  pm.onchange = syncPago; mat.oninput = syncPago;
+  const syncCurso = () => {
+    const c = cursoById(cursoSelect.value);
+    const cu = document.getElementById(`${p}-cuota`);
+    cu.value = c ? c.cuotaMensual : ""; mat.value = c ? (c.matricula ?? 0) : "";
+    cu.required = !!c;
+    syncPago();
+  };
+  return syncCurso;
+}
+function registrarPagoMatricula(ins, d) {
+  if (d.pagoMatricula === "si" && Number(ins.matricula) > 0)
+    db.pagos.push({ id: uid(), inscripcionId: ins.id, periodo: "matricula", monto: Number(ins.matricula), fecha: ins.fechaInscripcion || today(), metodo: d.medioMatricula || "Efectivo", nota: "Pagada al inscribirse" });
+}
+function syncHorario(select, wrapId) {
+  const w = document.getElementById(wrapId);
+  if (!w) return;
+  const libre = esLibre(cursoById(select.value));
+  w.hidden = !libre;
+  w.querySelector("input").disabled = !libre;
+}
 const nombreAlumno = (a) => (a ? `${a.apellido}, ${a.nombre}` : "—");
 
 function toast(msg) {
@@ -74,7 +122,7 @@ function cuotasDeInscripcion(ins) {
 
   if (Number(ins.matricula) > 0) {
     const pg = pagado("matricula");
-    out.push({ ins, curso, periodo: "matricula", monto: Number(ins.matricula), pagado: pg, vence: ins.fechaInicio });
+    out.push({ ins, curso, periodo: "matricula", monto: Number(ins.matricula), pagado: pg, vence: ins.fechaInscripcion || ins.fechaInicio });
   }
 
   const inicio = ins.fechaInicio.slice(0, 7);
@@ -86,7 +134,7 @@ function cuotasDeInscripcion(ins) {
 
   for (let p = inicio; cmpPeriod(p, limite) <= 0; p = addMonths(p, 1)) {
     const dia = String(Math.min(Number(db.config.diaVencimiento) || 10, 28)).padStart(2, "0");
-    out.push({ ins, curso, periodo: p, monto: Number(ins.cuotaMensual), pagado: pagado(p), vence: `${p}-${dia}` });
+    out.push({ ins, curso, periodo: p, monto: cuotaEn(ins, p), pagado: pagado(p), vence: `${p}-${dia}` });
   }
   return out.map((c) => {
     const saldo = Math.max(c.monto - c.pagado, 0);
@@ -96,6 +144,143 @@ function cuotasDeInscripcion(ins) {
     return { ...c, saldo, estado };
   });
 }
+/* ---------------- Aumentos por IPC ----------------
+   Cada inscripción aumenta cada 3 meses desde su mes de inicio.
+   Para el aumento del mes M se suman los últimos 3 IPC publicados
+   al día 1 de M (normalmente M-4, M-3 y M-2). */
+// Cuota que corresponde a un período, según los aumentos aplicados
+function cuotaEn(ins, periodo) {
+  const aum = [...(ins.aumentos || [])].filter((a) => a.estado === "aplicado").sort((a, b) => cmpPeriod(a.desde, b.desde));
+  let v = aum.length ? Number(aum[0].anterior) : Number(ins.cuotaMensual);
+  for (const a of aum) if (cmpPeriod(a.desde, periodo) <= 0) v = Number(a.monto);
+  return v;
+}
+const IPC_URL = "https://apis.datos.gob.ar/series/api/series/?ids=145.3_INGNACNAL_DICI_M_15&representation_mode=percent_change&last=36&format=json";
+const ipcStore = () => (db.config.ipc ||= { oficial: {}, manual: {}, actualizado: "" });
+const ipcDe = (mes) => { const s = ipcStore(); return s.manual[mes] ?? s.oficial[mes]; };
+async function actualizarIPC(forzar = false) {
+  const st = ipcStore();
+  if (!forzar && st.actualizado === today()) return;
+  try {
+    const r = await fetch(IPC_URL);
+    const j = await r.json();
+    for (const [fecha, v] of j.data || []) if (v != null) st.oficial[fecha.slice(0, 7)] = Math.round(Number(v) * 100 * 100) / 100;
+    st.actualizado = today(); st.error = "";
+    save();
+    autoAplicarAumentos(); save();
+    if (["panel", "ajustes"].includes(currentView)) render();
+    return true;
+  } catch (e) {
+    st.error = "No se pudo leer el IPC oficial. Podés cargarlo a mano en Ajustes."; save();
+    return false;
+  }
+}
+// Los 3 IPC a sumar para un aumento en el mes `mes`
+function ipcParaAumento(mes) {
+  const meses = [];
+  for (let m = addMonths(mes, -2); meses.length < 3 && cmpPeriod(m, addMonths(mes, -14)) > 0; m = addMonths(m, -1)) {
+    if (ipcDe(m) != null) meses.unshift(m); else if (meses.length) break;
+  }
+  if (meses.length < 3) return null;
+  return { meses, pct: Math.round(meses.reduce((s, m) => s + Number(ipcDe(m)), 0) * 100) / 100 };
+}
+const redondear = (v) => { const r = Number(db.config.redondeo) || 1000; return Math.round(v / r) * r; };
+// Meses en que le toca aumento a una inscripción (cada 3 meses desde el inicio, dentro de la duración)
+function mesesDeAumento(ins, hasta) {
+  const c = cursoById(ins.cursoId);
+  const ini = ins.fechaInicio.slice(0, 7);
+  const fin = addMonths(ini, (Number(c?.duracionMeses) || 1) - 1);
+  const out = [];
+  // Solo meses posteriores a la carga en la app: la cuota cargada ya incluye los aumentos anteriores
+  const desde = (ins.creada || today()).slice(0, 7);
+  for (let m = addMonths(ini, 3); cmpPeriod(m, hasta) <= 0 && cmpPeriod(m, fin) <= 0; m = addMonths(m, 3)) if (cmpPeriod(m, desde) > 0) out.push(m);
+  return out;
+}
+// Aumentos pendientes de aplicar hasta el mes `hasta` (incluido)
+function aumentosPendientes(hasta = thisPeriod()) {
+  const out = [];
+  for (const ins of db.inscripciones.filter((i) => i.estado === "activa")) {
+    for (const mes of mesesDeAumento(ins, hasta)) {
+      if ((ins.aumentos || []).some((a) => a.desde === mes)) continue;
+      const anterior = cuotaEn(ins, mes);
+      const ipc = ipcParaAumento(mes);
+      out.push({ ins, mes, anterior, ipc, nueva: ipc ? redondear(anterior * (1 + ipc.pct / 100)) : null });
+    }
+  }
+  return out.sort((a, b) => cmpPeriod(a.mes, b.mes) || nombreAlumno(alumnoById(a.ins.alumnoId)).localeCompare(nombreAlumno(alumnoById(b.ins.alumnoId))));
+}
+function aplicarAumento(insId, mes, omitir = false) {
+  const ins = inscById(insId);
+  const p = aumentosPendientes(mes).find((x) => x.ins.id === insId && x.mes === mes);
+  if (!p) return;
+  ins.aumentos ||= [];
+  if (omitir) ins.aumentos.push({ desde: mes, estado: "omitido", anterior: p.anterior, monto: p.anterior });
+  else {
+    if (!p.ipc) return toast("Falta el IPC de algún mes para calcular este aumento");
+    ins.aumentos.push({ desde: mes, estado: "aplicado", anterior: p.anterior, monto: p.nueva, pct: p.ipc.pct, ipcMeses: p.ipc.meses, fecha: today() });
+    if (!ins.aumentos.some((a) => a.estado === "aplicado" && cmpPeriod(a.desde, mes) > 0)) ins.cuotaMensual = p.nueva;
+  }
+}
+// Aplica solos los aumentos que ya corresponden y tienen IPC
+function autoAplicarAumentos() {
+  const pend = aumentosPendientes().filter((x) => x.ipc);
+  pend.forEach((x) => aplicarAumento(x.ins.id, x.mes));
+  return pend.length;
+}
+// WhatsApp
+function numeroWhatsApp(tel) {
+  let d = String(tel || "").replace(/\D/g, "");
+  if (!d) return "";
+  if (d.startsWith("54")) d = d.slice(2);
+  d = d.replace(/^9/, "").replace(/^0/, "");
+  if (d.length === 12 && d.startsWith("11") && d.slice(2, 4) === "15") d = "11" + d.slice(4);
+  else { const m = d.match(/^(\d{3,4})15(\d{6,7})$/); if (m && (m[1] + m[2]).length === 10) d = m[1] + m[2]; }
+  return "549" + d;
+}
+const MSG_AUMENTO = "¡Hola {nombre}! ¿Cómo estás? Queríamos avisarte que este mes corre un pequeño aumento: tu cuota mensual a partir de ahora es de {cuota}, correspondiente al curso de {curso}. Recordá que la fecha de pago es hasta el 10 del mes corriente. ¡Muchas gracias!";
+function mensajeAumento(x) {
+  const a = alumnoById(x.ins.alumnoId);
+  return (db.config.msgAumento || MSG_AUMENTO)
+    .replaceAll("{nombre}", a?.nombre || "").replaceAll("{curso}", cursoById(x.ins.cursoId)?.nombre || "").replaceAll("{mes}", `${MESES[Number(x.mes.slice(5, 7)) - 1].toLowerCase()} de ${x.mes.slice(0, 4)}`)
+    .replaceAll("{anterior}", money(x.anterior)).replaceAll("{cuota}", money(x.nueva)).replaceAll("{porcentaje}", x.pct != null ? pctFmt(x.pct) : "");
+}
+const pctFmt = (n) => `${String(n).replace(".", ",")}%`;
+const mesCorto = (m) => `${MESES[Number(m.slice(5, 7)) - 1].slice(0, 3)} ${m.slice(2, 4)}`;
+
+function cardAumentos() {
+  const mes = thisPeriod(), prox = addMonths(mes, 1);
+  // Aumentos de este mes (ya aplicados solos) y los que esperan IPC
+  const delMes = db.inscripciones.flatMap((ins) => (ins.aumentos || []).filter((x) => x.estado === "aplicado" && x.desde === mes)
+    .map((x) => ({ ins, mes, anterior: Number(x.anterior), nueva: Number(x.monto), pct: x.pct, meses: x.ipcMeses, avisado: x.avisado })));
+  const sinIPC = aumentosPendientes(mes).filter((x) => !x.ipc);
+  const proximos = aumentosPendientes(prox).filter((x) => x.mes === prox && x.ipc)
+    .map((x) => ({ ...x, pct: x.ipc.pct, meses: x.ipc.meses, avisado: x.ins.avisos?.[prox] }));
+  const fila = (x) => {
+    const a = alumnoById(x.ins.alumnoId);
+    const tel = numeroWhatsApp(a?.telefono || a?.telTutor);
+    return `<tr>
+      <td><strong>${esc(nombreAlumno(a))}</strong><div class="muted">${esc(insLabel(x.ins))}</div></td>
+      <td class="num">${money(x.anterior)}</td>
+      <td class="num"><span title="IPC ${(x.meses || []).map(mesCorto).join(" + ")}">+${pctFmt(x.pct)}</span></td>
+      <td class="num deuda">${money(x.nueva)}</td>
+      <td class="actions">${tel ? `<button class="btn ${x.avisado ? "link" : "gold sm"}" data-act="avisar-aumento" data-ins="${x.ins.id}" data-mes="${x.mes}">${x.avisado ? "✓ Avisado · reenviar" : "Avisar por WhatsApp"}</button>` : '<span class="muted">Sin celular</span>'}</td>
+    </tr>`;
+  };
+  const tabla = (lista) => `<div class="table-wrap"><table>
+    <thead><tr><th>Alumno</th><th class="num">Cuota anterior</th><th class="num">IPC</th><th class="num">Cuota nueva</th><th></th></tr></thead>
+    <tbody>${lista.map(fila).join("")}</tbody></table></div>`;
+  const ipcMes = ipcParaAumento(mes);
+  const err = ipcStore().error;
+  const mesNom = (m) => MESES[Number(m.slice(5, 7)) - 1];
+  return `<div class="card">
+    <h2>Aumentos del mes</h2>
+    <p class="muted">${ipcMes ? `Aumento de ${mesNom(mes)}: IPC de ${ipcMes.meses.map(mesNom).join(", ")} = <strong>+${pctFmt(ipcMes.pct)}</strong>. Se aplica solo a cada alumno que cumple 3 meses.` : "Todavía no hay IPC suficiente para calcular el aumento de este mes."} ${err ? `<span class="badge warn">${esc(err)}</span>` : ""}</p>
+    ${delMes.length ? tabla(delMes) : '<div class="empty">Ningún alumno tiene aumento este mes.</div>'}
+    ${sinIPC.length ? `<p class="muted"><span class="badge warn">${sinIPC.length} aumento${sinIPC.length === 1 ? "" : "s"} esperando el IPC</span> Se aplican solos cuando esté el dato, o cargalo a mano en Ajustes.</p>` : ""}
+    ${proximos.length ? `<h3 class="form-sub">Aumentan en ${periodLabel(prox)} (estimado)</h3>${tabla(proximos)}<p class="muted">Valor estimado con el IPC publicado hoy. Se confirma solo el 1 de ${mesNom(prox).toLowerCase()}.</p>` : ""}
+  </div>`;
+}
+
 function todasLasCuotas() {
   return db.inscripciones.flatMap(cuotasDeInscripcion);
 }
@@ -149,6 +334,7 @@ function go(view) {
   window.scrollTo(0, 0);
 }
 function render() {
+  if (autoAplicarAumentos()) save();
   const views = { panel: viewPanel, alumnos: viewAlumnos, cursos: viewCursos, cuotas: viewCuotas, pagos: viewPagos, ajustes: viewAjustes };
   $("#app").innerHTML = views[currentView]();
   etiquetarTablas($("#app"));
@@ -193,6 +379,7 @@ function viewPanel() {
     <div class="kpi gold"><div class="label">Cuotas vencidas</div><div class="value">${vencidas.length}</div></div>
     <div class="kpi"><div class="label">Deuda total</div><div class="value">${money(deudaTotal)}</div></div>
   </div>
+  ${db.inscripciones.length ? cardAumentos() : ""}
   <div class="grid-2">
     <div class="card">
       <h2>Cuotas vencidas</h2>
@@ -245,7 +432,7 @@ function viewAlumnos() {
                   <td>${esc(a.telefono)}</td>
                   <td><div class="chips">${
                     ins
-                      .map((i) => `<span class="badge ${i.estado === "activa" ? "bordo" : "muted"}">${esc(cursoById(i.cursoId)?.nombre || "?")}${i.estado !== "activa" ? ` (${i.estado})` : ""}</span>`)
+                      .map((i) => `<span class="badge ${i.estado === "activa" ? "bordo" : "muted"}">${esc(insLabel(i))}${i.estado !== "activa" ? ` (${i.estado})` : ""}</span>`)
                       .join("") || '<span class="muted">Sin cursos</span>'
                   }</div></td>
                   <td class="num">${deuda > 0 ? `<span class="badge danger">${money(deuda)}</span>` : '<span class="badge ok">Al día</span>'}</td>
@@ -318,7 +505,7 @@ function tablaCuotas(cuotas, compacto) {
       .map(
         (c) => `<tr>
         <td>${esc(nombreAlumno(alumnoById(c.ins.alumnoId)))}</td>
-        <td>${esc(c.curso.nombre)}</td>
+        <td>${esc(insLabel(c.ins))}</td>
         <td>${periodLabel(c.periodo)}</td>
         ${compacto ? "" : `<td>${fmtDate(c.vence)}</td>`}
         <td class="num ${c.saldo > 0 ? "deuda" : ""}">${c.saldo > 0 ? money(c.saldo) : money(c.monto)}</td>
@@ -398,7 +585,99 @@ function viewAjustes() {
         <button class="btn link danger" data-act="reset">Borrar todo</button>
       </div>
     </div>
+  </div>
+  ${cardIPC()}
+  ${cardFormularioOnline()}`;
+}
+
+function cardIPC() {
+  const st = ipcStore();
+  const meses = [];
+  for (let k = 13; k >= 2; k--) meses.push(addMonths(thisPeriod(), -k));
+  const r = Number(db.config.redondeo) || 1000;
+  return `<div class="card">
+    <h2>Aumentos por IPC</h2>
+    <p class="muted">Las cuotas aumentan solas cada 3 meses desde el mes de inicio de cada alumno, sumando los últimos 3 IPC publicados por el INDEC. La app lee el IPC oficial sola${st.actualizado ? ` (última consulta: ${fmtDate(st.actualizado)})` : ""}. Si falta un mes o querés corregirlo, escribilo en la columna “Manual”.</p>
+    ${st.error ? `<p><span class="badge warn">${esc(st.error)}</span></p>` : ""}
+    <div class="field" style="max-width:320px"><label>Redondear la cuota nueva a</label>
+      <select id="cfg-redondeo">${[100, 500, 1000].map((v) => `<option value="${v}" ${v === r ? "selected" : ""}>$ ${v.toLocaleString("es-AR")} más cercanos</option>`).join("")}</select></div>
+    <div class="table-wrap" style="margin-top:14px"><table>
+      <thead><tr><th>Mes</th><th class="num">IPC oficial</th><th>Manual</th></tr></thead>
+      <tbody>${meses.reverse().map((m) => `<tr><td>${periodLabel(m)}</td><td class="num">${st.oficial[m] != null ? pctFmt(st.oficial[m]) : '<span class="muted">sin dato</span>'}</td>
+        <td><input data-ipc-mes="${m}" inputmode="decimal" placeholder="%" value="${st.manual[m] != null ? String(st.manual[m]).replace(".", ",") : ""}" style="max-width:110px"></td></tr>`).join("")}</tbody>
+    </table></div>
+    <div class="field" style="margin-top:16px"><label>Mensaje de WhatsApp para avisar el aumento</label>
+      <textarea id="cfg-msg" rows="5">${esc(db.config.msgAumento || MSG_AUMENTO)}</textarea>
+      <p class="muted" style="margin:6px 0 0">Podés usar {nombre}, {curso}, {mes}, {anterior}, {cuota} y {porcentaje}.</p></div>
+    <div class="toolbar" style="margin-top:14px">
+      <button class="btn bordo" data-act="guardar-ipc">Guardar</button>
+      <button class="btn ghost" data-act="actualizar-ipc">Actualizar IPC oficial</button>
+    </div>
   </div>`;
+}
+function cardFormularioOnline() {
+  const cfg = db.config;
+  return `<div class="card">
+    <h2>Formulario online</h2>
+    <p class="muted">Conectá la planilla de respuestas del Google Form. Así, al crear un alumno, tocás <strong>Completar con formulario online</strong> y la app trae sus datos sola.</p>
+    <p>${cfg.formUrl ? '<span class="badge ok">Conectado</span>' : '<span class="badge muted">Sin conectar</span>'}</p>
+    <details class="pasos" ${cfg.formUrl ? "" : "open"}>
+      <summary>Cómo conectarlo (una sola vez, mejor desde la computadora)</summary>
+      <ol>
+        <li>Abrí la <strong>planilla de respuestas</strong> del formulario en Google Sheets.</li>
+        <li>Andá a <strong>Extensiones → Apps Script</strong>. Borrá lo que aparece y pegá el código de abajo (botón <strong>Copiar código</strong>).</li>
+        <li>Tocá <strong>Implementar → Nueva implementación</strong>. En tipo elegí <strong>Aplicación web</strong>. En “Ejecutar como” dejá <strong>Yo</strong> y en “Quién tiene acceso” elegí <strong>Cualquier usuario</strong>. Tocá <strong>Implementar</strong> y autorizá con tu cuenta de Google.</li>
+        <li>Copiá la <strong>URL de la aplicación web</strong> (termina en <code>/exec</code>) y pegala acá abajo.</li>
+      </ol>
+      <p class="muted">El código ya trae tu clave secreta. Sin esa clave, el script no devuelve ningún dato, y solo responde con las filas del nombre buscado.</p>
+      <textarea id="cfg-script" rows="6" readonly>${esc(appsScript(cfg.formClave || ""))}</textarea>
+      <div class="toolbar" style="margin-top:10px"><button class="btn ghost" data-act="copiar-script">Copiar código</button></div>
+    </details>
+    <div class="field" style="margin-top:16px"><label>Clave secreta</label>
+      <input id="cfg-form-clave" autocomplete="off" autocapitalize="off" spellcheck="false" value="${esc(cfg.formClave || "")}">
+      <p class="muted" style="margin:6px 0 0">Para usarlo en otro celular o computadora, poné ahí la misma URL y la misma clave.</p></div>
+    <div class="field" style="margin-top:16px"><label>URL de la aplicación web</label>
+      <input id="cfg-form-url" type="url" placeholder="https://script.google.com/macros/s/…/exec" value="${esc(cfg.formUrl || "")}"></div>
+    <div class="toolbar" style="margin-top:12px">
+      <button class="btn bordo" data-act="guardar-form">Guardar y probar</button>
+      ${cfg.formUrl ? '<button class="btn link danger" data-act="desconectar-form">Desconectar</button>' : ""}
+    </div>
+  </div>`;
+}
+function appsScript(clave) {
+  return `// Academia Zulana · conexión con la app (no compartas este código: tiene tu clave)
+const CLAVE = "${clave}";
+
+function doGet(e) {
+  const p = (e && e.parameter) || {};
+  if (p.clave !== CLAVE) return json({ error: "clave" });
+  const libro = SpreadsheetApp.getActiveSpreadsheet();
+  const hoja = libro.getSheets().find((h) => /^respuestas/i.test(h.getName())) || libro.getSheets()[0];
+  const datos = hoja.getDataRange().getDisplayValues();
+  const titulos = datos.shift();
+  if (p.test) return json({ ok: true, filas: datos.length });
+  const colNombre = titulos.findIndex((t) => norm(t).includes("nombre"));
+  const colDni = titulos.findIndex((t) => norm(t).includes("dni"));
+  const q = norm(p.q);
+  const palabras = q.split(" ").filter(Boolean);
+  const soloNumeros = q.replace(/\\D/g, "");
+  if (!palabras.length) return json({ rows: [] });
+  const filas = datos.filter((f) => {
+    const nombre = norm(f[colNombre]);
+    const dni = String(f[colDni] || "").replace(/\\D/g, "");
+    return (soloNumeros.length >= 6 && dni === soloNumeros) || palabras.every((w) => nombre.includes(w));
+  }).reverse().slice(0, 15);
+  return json({ rows: filas.map((f) => Object.fromEntries(titulos.map((t, i) => [t, f[i]]))) });
+}
+
+function norm(s) {
+  return String(s || "").toLowerCase().normalize("NFD").replace(/[\\u0300-\\u036f]/g, "").replace(/[^a-z0-9]+/g, " ").trim();
+}
+
+function json(o) {
+  return ContentService.createTextOutput(JSON.stringify(o)).setMimeType(ContentService.MimeType.JSON);
+}
+`;
 }
 
 /* ======================= ACCIONES ======================= */
@@ -414,6 +693,8 @@ function bind() {
   if (fc) fc.onchange = (e) => { ui.cuotasFiltro = e.target.value; render(); };
   const fp = $("#f-pagos");
   if (fp) fp.onchange = (e) => { ui.pagosMes = e.target.value; render(); };
+  const ck = $("#cfg-form-clave");
+  if (ck) ck.oninput = () => ($("#cfg-script").value = appsScript(ck.value.trim()));
   const rs = $("#restore");
   if (rs) rs.onchange = restoreBackup;
 }
@@ -453,35 +734,232 @@ const actions = {
     db.config.diaVencimiento = d;
     save(); render(); toast("Ajustes guardados");
   },
+  "avisar-aumento": ({ ins, mes }) => {
+    const i = inscById(ins);
+    const ap = (i.aumentos || []).find((x) => x.desde === mes && x.estado === "aplicado");
+    const x = ap ? { ins: i, mes, anterior: ap.anterior, nueva: ap.monto, pct: ap.pct }
+      : (() => { const p = aumentosPendientes(mes).find((y) => y.ins.id === ins && y.mes === mes); return p && { ...p, pct: p.ipc?.pct }; })();
+    if (!x) return;
+    const a = alumnoById(i.alumnoId);
+    window.open(`https://wa.me/${numeroWhatsApp(a?.telefono || a?.telTutor)}?text=${encodeURIComponent(mensajeAumento(x))}`, "_blank");
+    if (ap) ap.avisado = today(); else { i.avisos ||= {}; i.avisos[mes] = today(); }
+    save(); render();
+  },
+  "actualizar-ipc": async () => { toast("Consultando IPC oficial…"); const ok = await actualizarIPC(true); render(); toast(ok ? "IPC actualizado" : "No se pudo leer el IPC oficial"); },
+  "guardar-ipc": () => {
+    const st = ipcStore();
+    document.querySelectorAll("[data-ipc-mes]").forEach((inp) => {
+      const v = inp.value.trim().replace(",", ".");
+      if (v === "") delete st.manual[inp.dataset.ipcMes]; else st.manual[inp.dataset.ipcMes] = Number(v);
+    });
+    db.config.redondeo = Number($("#cfg-redondeo").value) || 1000;
+    db.config.msgAumento = $("#cfg-msg").value.trim() || MSG_AUMENTO;
+    save(); render(); toast("Ajustes de IPC guardados");
+  },
+  "copiar-script": async () => {
+    const t = $("#cfg-script");
+    try { await navigator.clipboard.writeText(t.value); } catch { t.select(); document.execCommand("copy"); }
+    toast("Código copiado");
+  },
+  "guardar-form": async () => {
+    const url = $("#cfg-form-url").value.trim();
+    const clave = $("#cfg-form-clave").value.trim();
+    if (clave.length < 8) return toast("La clave tiene que tener al menos 8 caracteres");
+    db.config.formClave = clave;
+    if (!/^https:\/\/script\.google(usercontent)?\.com\//.test(url)) return toast("Pegá la URL que te dio Apps Script (empieza con https://script.google.com)");
+    db.config.formUrl = url; save();
+    toast("Probando conexión…");
+    try {
+      const r = await fetch(`${url}?clave=${encodeURIComponent(db.config.formClave)}&test=1`);
+      const d = await r.json();
+      if (d.error) throw new Error(d.error === "clave" ? "La clave no coincide: volvé a copiar el código y a implementarlo." : d.error);
+      render(); toast(`Conectado: ${d.filas} respuestas en la planilla`);
+    } catch (e) {
+      render(); toast(e.message && e.message.includes("clave") ? e.message : "No pude conectar. Revisá la URL y que el acceso sea “Cualquier usuario”.");
+    }
+  },
+  "desconectar-form": () => {
+    if (!confirm("¿Desconectar la planilla del formulario?")) return;
+    db.config.formUrl = ""; save(); render(); toast("Formulario desconectado");
+  },
   backup: () => download(`zulana-backup-${today()}.json`, JSON.stringify(db, null, 2), "application/json"),
   demo: () => {
     if (db.alumnos.length && !confirm("Esto reemplaza los datos actuales por datos de ejemplo. ¿Continuar?")) return;
-    db = demoData(); save(); go("panel"); toast("Datos de ejemplo cargados");
+    const keep = { formUrl: db.config.formUrl, formClave: db.config.formClave, ipc: db.config.ipc, redondeo: db.config.redondeo, msgAumento: db.config.msgAumento };
+    db = demoData(); Object.assign(db.config, keep); save(); go("panel"); toast("Datos de ejemplo cargados");
   },
   reset: () => {
     if (!confirm("¿Borrar TODOS los datos? Esta acción no se puede deshacer.")) return;
-    db = defaultData(); save(); go("panel"); toast("Datos borrados");
+    const keep = { formUrl: db.config.formUrl, formClave: db.config.formClave, ipc: db.config.ipc, redondeo: db.config.redondeo, msgAumento: db.config.msgAumento };
+    db = defaultData(); Object.assign(db.config, keep); save(); go("panel"); toast("Datos borrados");
   },
 };
 
 /* ---------------- Formularios ---------------- */
-function formAlumno(a = null) {
+const COMO_CONOCIO = ["Recomendación", "Redes sociales", "Soy de la zona"];
+
+function formAlumno(a = null, despues = null) {
+  const nuevo = !a;
+  const opt = (v, sel) => `<option ${norm(v) === norm(sel) ? "selected" : ""}>${esc(v)}</option>`;
+  const cursosOpts = cursosOptions("— Inscribir más tarde —");
   openModal({
-    title: a ? "Editar alumno" : "Nuevo alumno",
+    title: nuevo ? "Nuevo alumno" : "Editar alumno",
     body: `<div class="form-grid">
-      ${field("Nombre *", `<input name="nombre" required value="${esc(a?.nombre)}">`)}
-      ${field("Apellido *", `<input name="apellido" required value="${esc(a?.apellido)}">`)}
-      ${field("DNI", `<input name="dni" value="${esc(a?.dni)}">`)}
-      ${field("Teléfono / WhatsApp", `<input name="telefono" value="${esc(a?.telefono)}">`)}
-      ${field("Email", `<input name="email" type="email" value="${esc(a?.email)}">`, true)}
+      ${field("Nombre *", `<input name="nombre" id="al-nombre" required value="${esc(a?.nombre)}" autocomplete="off">`)}
+      ${field("Apellido *", `<input name="apellido" id="al-apellido" required value="${esc(a?.apellido)}" autocomplete="off">`)}
+      ${nuevo ? `<div class="field full">
+        <button type="button" class="btn ghost online-btn" id="al-online">Completar con formulario online</button>
+        <div id="al-online-res" class="online-res"></div>
+      </div>` : ""}
+      ${field("DNI", `<input name="dni" inputmode="numeric" value="${esc(a?.dni)}">`)}
+      ${field("Fecha de nacimiento", `<input name="fechaNacimiento" type="date" value="${esc(a?.fechaNacimiento)}">`)}
+      ${field("Nacionalidad", `<input name="nacionalidad" value="${esc(a?.nacionalidad)}">`)}
+      ${field("Mail", `<input name="email" type="email" value="${esc(a?.email)}">`)}
+      ${field("Domicilio", `<input name="domicilio" value="${esc(a?.domicilio)}">`)}
+      ${field("Localidad", `<input name="localidad" value="${esc(a?.localidad)}">`)}
+      ${field("Celular personal", `<input name="telefono" type="tel" value="${esc(a?.telefono)}">`)}
+      ${field("Celular de madre, padre o tutor (menores)", `<input name="telTutor" type="tel" value="${esc(a?.telTutor)}">`)}
+      ${field("Celular para urgencias", `<input name="telUrgencias" type="tel" value="${esc(a?.telUrgencias)}">`)}
+      ${field("¿Cómo nos conoció?", `<select name="comoConocio"><option value=""></option>${COMO_CONOCIO.map((v) => opt(v, a?.comoConocio)).join("")}${a?.comoConocio && !COMO_CONOCIO.some((v) => norm(v) === norm(a.comoConocio)) ? `<option selected>${esc(a.comoConocio)}</option>` : ""}</select>`)}
+      ${field("Enfermedad que necesitemos saber", `<input name="enfermedad" value="${esc(a?.enfermedad)}">`, true)}
+      ${field("Medicación de importancia", `<input name="medicacion" value="${esc(a?.medicacion)}">`, true)}
       ${field("Notas", `<textarea name="notas" rows="2">${esc(a?.notas)}</textarea>`, true)}
-    </div>`,
+    </div>
+    ${nuevo ? `<h3 class="form-sub">Inscripción</h3>
+    ${db.cursos.length ? `<div class="form-grid">
+      ${field("Curso", `<select name="cursoId" id="al-curso">${cursosOpts}</select>`, true)}
+      ${campoHorario("al-hor")}
+      <p class="muted full online-hint" id="al-curso-hint" hidden></p>
+      ${field("Fecha de inscripción", `<input name="fechaInscripcion" type="date" value="${today()}">`)}
+      ${field("Fecha de comienzo del curso", `<input name="fechaInicio" type="date" value="${today()}">`)}
+      <p class="muted full" style="margin:-4px 0 0">Las cuotas corren desde el mes de comienzo, y los aumentos por IPC se cuentan desde ese mes.</p>
+      ${camposPrecio("al")}
+    </div>` : `<p class="muted">Todavía no hay cursos. Creá uno en <strong>Cursos</strong> y después inscribí al alumno desde su ficha.</p>`}` : ""}`,
+    onOpen: (form) => {
+      const curso = $("#al-curso");
+      if (curso) {
+        const precios = bindPrecios("al", curso);
+        const sync = () => { syncHorario(curso, "al-hor"); precios(); };
+        curso.onchange = sync;
+        sync();
+      }
+      const btn = $("#al-online");
+      if (btn) btn.onclick = () => buscarFormularioOnline(form);
+    },
     onSubmit: (d) => {
-      if (a) Object.assign(a, d);
-      else db.alumnos.push({ id: uid(), fechaAlta: today(), ...d });
-      save(); render(); toast(a ? "Alumno actualizado" : "Alumno creado");
+      const { cursoId, horario, fechaInicio, fechaInscripcion, cuotaMensual, matricula, pagoMatricula, medioMatricula, ...datos } = d;
+      if (a) { Object.assign(a, datos); save(); render(); toast("Alumno actualizado"); if (despues) setTimeout(despues, 50); return; }
+      const dniLimpio = String(datos.dni || "").replace(/\D/g, "");
+      if (dniLimpio && db.alumnos.some((x) => String(x.dni || "").replace(/\D/g, "") === dniLimpio)) {
+        if (!confirm("Ya hay un alumno con ese DNI. ¿Crear igual?")) return false;
+      }
+      const alumno = { id: uid(), fechaAlta: today(), ...datos };
+      db.alumnos.push(alumno);
+      if (cursoId) {
+        const ins = { id: uid(), creada: today(), estado: "activa", alumnoId: alumno.id, cursoId, fechaInscripcion: fechaInscripcion || today(), fechaInicio: fechaInicio || today(), cuotaMensual: Number(cuotaMensual) || 0, matricula: Number(matricula) || 0, horario: horario || "" };
+        db.inscripciones.push(ins);
+        registrarPagoMatricula(ins, { pagoMatricula, medioMatricula });
+      }
+      save(); render(); toast(cursoId ? "Alumno creado e inscripto" : "Alumno creado");
     },
   });
+}
+
+/* ---------------- Formulario online (Google Sheets) ---------------- */
+const norm = (s) => String(s ?? "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9]+/g, " ").trim();
+
+// Qué columna de la planilla va a qué campo de la app (se revisa en este orden).
+const COLUMNAS_FORM = [
+  ["marca temporal", "_fecha"],
+  ["menor", "telTutor"], ["tutor", "telTutor"],
+  ["urgencia", "telUrgencias"],
+  ["celular personal", "telefono"], ["telefono", "telefono"],
+  ["nombre y apellido", "_nombreCompleto"],
+  ["dni", "dni"],
+  ["nacimiento", "fechaNacimiento"],
+  ["nacionalidad", "nacionalidad"],
+  ["mail", "email"], ["correo", "email"],
+  ["domicilio", "domicilio"],
+  ["localidad", "localidad"],
+  ["medicacion", "medicacion"],
+  ["enfermedad", "enfermedad"],
+  ["conociste", "comoConocio"], ["conocio", "comoConocio"],
+  ["horario", "_horario"],
+  ["curso", "_curso"],
+];
+function mapearFila(fila) {
+  const out = {};
+  for (const [col, val] of Object.entries(fila)) {
+    const h = norm(col);
+    const regla = COLUMNAS_FORM.find(([k]) => h.includes(k));
+    if (regla && !out[regla[1]]) out[regla[1]] = String(val ?? "").trim();
+  }
+  return out;
+}
+function fechaISO(s) {
+  const t = String(s || "").trim();
+  let m = t.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/);
+  if (m) return `${m[1]}-${m[2].padStart(2, "0")}-${m[3].padStart(2, "0")}`;
+  m = t.match(/^(\d{1,2})[/.-](\d{1,2})[/.-](\d{2,4})/);
+  if (m) return `${m[3].length === 2 ? "20" + m[3] : m[3]}-${m[2].padStart(2, "0")}-${m[1].padStart(2, "0")}`;
+  return "";
+}
+const titulo = (s) => String(s || "").toLowerCase().replace(/(^|\s)\S/g, (c) => c.toUpperCase());
+async function buscarFormularioOnline(form) {
+  const res = $("#al-online-res");
+  const cfg = db.config;
+  if (!cfg.formUrl || !cfg.formClave) {
+    res.innerHTML = `<p class="muted">Primero conectá la planilla del formulario en <strong>Ajustes → Formulario online</strong>.</p>`;
+    return;
+  }
+  const q = `${form.nombre.value} ${form.apellido.value}`.trim() || form.dni.value.trim();
+  if (!q) { res.innerHTML = `<p class="muted">Escribí el nombre y apellido (o el DNI) y tocá de nuevo.</p>`; return; }
+  res.innerHTML = `<p class="muted">Buscando en el formulario…</p>`;
+  try {
+    const r = await fetch(`${cfg.formUrl}?clave=${encodeURIComponent(cfg.formClave)}&q=${encodeURIComponent(q)}`);
+    const data = await r.json();
+    if (data.error) throw new Error(data.error === "clave" ? "La clave no coincide con la del script." : data.error);
+    const filas = (data.rows || []).map(mapearFila);
+    if (!filas.length) { res.innerHTML = `<p class="muted">No encontré a nadie con “${esc(q)}” en el formulario. Revisá cómo está escrito o completá los datos a mano.</p>`; return; }
+    if (filas.length === 1) { completarDesdeFormulario(form, filas[0]); return; }
+    res.innerHTML = `<p class="muted">Encontré ${filas.length} inscripciones. Elegí cuál:</p>` +
+      filas.map((f, k) => `<button type="button" class="btn ghost online-opt" data-k="${k}"><strong>${esc(titulo(f._nombreCompleto))}</strong><span>${esc(f.dni ? "DNI " + f.dni : "")}${f._curso ? " · " + esc(titulo(f._curso)) : ""}${f._fecha ? " · " + esc(f._fecha.split(" ")[0]) : ""}</span></button>`).join("");
+    res.querySelectorAll(".online-opt").forEach((b) => (b.onclick = () => completarDesdeFormulario(form, filas[b.dataset.k])));
+  } catch (e) {
+    res.innerHTML = `<p class="muted">No pude conectarme con el formulario. ${esc(e.message || "")} Revisá la conexión en Ajustes.</p>`;
+  }
+}
+
+function completarDesdeFormulario(form, f) {
+  const set = (name, v) => { if (form[name] && v) form[name].value = v; };
+  if (f._nombreCompleto) {
+    const partes = titulo(f._nombreCompleto).split(/\s+/).filter(Boolean);
+    if (partes.length > 1) { set("apellido", partes.pop()); set("nombre", partes.join(" ")); }
+    else set("nombre", partes[0]);
+  }
+  set("dni", String(f.dni || "").replace(/\D/g, ""));
+  set("fechaNacimiento", fechaISO(f.fechaNacimiento));
+  set("nacionalidad", titulo(f.nacionalidad));
+  set("email", String(f.email || "").toLowerCase());
+  set("domicilio", f.domicilio);
+  set("localidad", titulo(f.localidad));
+  set("telefono", f.telefono);
+  set("telTutor", f.telTutor);
+  set("telUrgencias", f.telUrgencias);
+  set("enfermedad", f.enfermedad);
+  set("medicacion", f.medicacion);
+  if (f.comoConocio) {
+    const sel = form.comoConocio;
+    const op = [...sel.options].find((o) => norm(o.value) === norm(f.comoConocio));
+    if (op) sel.value = op.value;
+    else { sel.add(new Option(titulo(f.comoConocio), titulo(f.comoConocio), true, true)); }
+  }
+  const hint = $("#al-curso-hint");
+  if (hint && (f._curso || f._horario)) {
+    hint.hidden = false;
+    hint.innerHTML = `En el formulario online eligió: <strong>${esc(titulo(f._curso) || "—")}</strong>${f._horario ? `, horario <strong>${esc(f._horario)}</strong>` : ""}. Es solo de referencia: elegí arriba el curso y horario correctos.`;
+  }
+  $("#al-online-res").innerHTML = `<p class="online-ok">Listo, completé los datos del formulario. Revisalos antes de guardar.</p>`;
 }
 
 function formCurso(c = null) {
@@ -492,10 +970,18 @@ function formCurso(c = null) {
       ${field("Cuota mensual *", `<input name="cuotaMensual" type="number" min="0" step="1" required value="${esc(c?.cuotaMensual)}">`)}
       ${field("Matrícula", `<input name="matricula" type="number" min="0" step="1" value="${esc(c?.matricula ?? 0)}">`)}
       ${field("Duración (meses) *", `<input name="duracionMeses" type="number" min="1" required value="${esc(c?.duracionMeses ?? 6)}">`)}
-      ${field("Días y horario", `<input name="horario" value="${esc(c?.horario)}" placeholder="Ej: Lun y Mié 18 a 21 h">`)}
+      ${field("Tipo de horario", `<select name="tipoHorario" id="cu-tipo"><option value="fijo" ${!esLibre(c) ? "selected" : ""}>Horario fijo</option><option value="libre" ${esLibre(c) ? "selected" : ""}>A elección de cada alumno</option></select>`)}
+      <div class="field" id="cu-hor"><label>Días y horario</label><input name="horario" value="${esc(c?.horario)}" placeholder="Ej: Martes 17 h"></div>
+      <p class="muted full" id="cu-libre-hint" hidden>Cada alumno tiene su propio horario: se completa al inscribirlo y se puede cambiar desde su ficha.</p>
       ${field("Descripción", `<textarea name="descripcion" rows="2">${esc(c?.descripcion)}</textarea>`, true)}
     </div>`,
+    onOpen: () => {
+      const t = $("#cu-tipo");
+      const sync = () => { const libre = t.value === "libre"; $("#cu-hor").hidden = libre; $("#cu-libre-hint").hidden = !libre; };
+      t.onchange = sync; sync();
+    },
     onSubmit: (d) => {
+      if (d.tipoHorario === "libre") d.horario = "";
       if (c) Object.assign(c, d);
       else db.cursos.push({ id: uid(), ...d });
       save(); render(); toast(c ? "Curso actualizado" : "Curso creado");
@@ -503,38 +989,97 @@ function formCurso(c = null) {
   });
 }
 
-function formInscripcion(alumnoId = "") {
+function crearInscripcion(d) {
+  const { pagoMatricula, medioMatricula, ...datos } = d;
+  const ins = { id: uid(), creada: today(), estado: "activa", horario: "", ...datos, cuotaMensual: Number(datos.cuotaMensual) || 0, matricula: Number(datos.matricula) || 0 };
+  db.inscripciones.push(ins);
+  registrarPagoMatricula(ins, d);
+}
+function formInscripcion(alumnoId = "", volverAFicha = false) {
   if (!db.cursos.length) return toast("Primero creá al menos un curso");
   if (!db.alumnos.length) return toast("Primero cargá al menos un alumno");
   const alumnosOpts = [...db.alumnos].sort((a, b) => nombreAlumno(a).localeCompare(nombreAlumno(b)))
     .map((a) => `<option value="${a.id}" ${a.id === alumnoId ? "selected" : ""}>${esc(nombreAlumno(a))}</option>`).join("");
-  const cursosOpts = db.cursos.map((c) => `<option value="${c.id}">${esc(c.nombre)}</option>`).join("");
+  const cursosOpts = cursosOptions();
   openModal({
     title: "Inscribir en un curso",
     body: `<div class="form-grid">
       ${field("Alumno *", `<select name="alumnoId" required>${alumnosOpts}</select>`, true)}
       ${field("Curso *", `<select name="cursoId" id="ins-curso" required>${cursosOpts}</select>`, true)}
-      ${field("Fecha de inicio *", `<input name="fechaInicio" type="date" required value="${today()}">`)}
-      ${field("Cuota mensual acordada", `<input name="cuotaMensual" id="ins-cuota" type="number" min="0" required>`)}
-      ${field("Matrícula", `<input name="matricula" id="ins-mat" type="number" min="0">`)}
-    </div>
-    <p class="muted">Podés modificar la cuota si el alumno tiene un precio especial o beca.</p>`,
+      ${campoHorario("ins-hor")}
+      ${field("Fecha de inscripción *", `<input name="fechaInscripcion" type="date" required value="${today()}">`)}
+      ${field("Fecha de comienzo del curso *", `<input name="fechaInicio" type="date" required value="${today()}">`)}
+      ${camposPrecio("ins")}
+    </div>`,
     okText: "Inscribir",
     onOpen: () => {
-      const sync = () => {
-        const c = cursoById($("#ins-curso").value);
-        $("#ins-cuota").value = c?.cuotaMensual ?? 0;
-        $("#ins-mat").value = c?.matricula ?? 0;
-      };
+      const precios = bindPrecios("ins", $("#ins-curso"));
+      const sync = () => { syncHorario($("#ins-curso"), "ins-hor"); precios(); };
       $("#ins-curso").onchange = sync;
       sync();
     },
     onSubmit: (d) => {
       if (db.inscripciones.some((i) => i.alumnoId === d.alumnoId && i.cursoId === d.cursoId && i.estado === "activa")) {
+        if (esLibre(cursoById(d.cursoId)) && confirm("Ese alumno ya está inscripto en ese curso. ¿Inscribirlo otra vez, en otro horario?")) {
+          crearInscripcion(d);
+          save(); render(); toast("Inscripción registrada");
+          if (volverAFicha) setTimeout(() => fichaAlumno(d.alumnoId), 50);
+          return;
+        }
         toast("Ese alumno ya está inscripto en ese curso"); return false;
       }
-      db.inscripciones.push({ id: uid(), estado: "activa", ...d });
+      crearInscripcion(d);
       save(); render(); toast("Inscripción registrada");
+      if (volverAFicha) setTimeout(() => fichaAlumno(d.alumnoId), 50);
+    },
+  });
+}
+
+// Al cambiar el mes de comienzo, los aumentos se vuelven a calcular desde el nuevo mes
+function reiniciarAumentos(i) {
+  const ap = [...(i.aumentos || [])].filter((x) => x.estado === "aplicado").sort((x, y) => cmpPeriod(x.desde, y.desde));
+  if (ap.length) i.cuotaMensual = Number(ap[0].anterior);
+  i.aumentos = [];
+  i.avisos = {};
+}
+function formFechaComienzo(insId) {
+  const i = inscById(insId);
+  openModal({
+    title: "Fecha de comienzo del curso",
+    body: `<p><strong>${esc(insLabel(i))}</strong> · ${esc(nombreAlumno(alumnoById(i.alumnoId)))}</p>
+      ${field("Fecha de comienzo *", `<input name="fechaInicio" type="date" required value="${esc(i.fechaInicio)}">`)}
+      <p class="muted">Las cuotas corren desde este mes. El primer aumento por IPC es 3 meses después: si comienza en marzo, aumenta en junio.</p>`,
+    onSubmit: (d) => {
+      if (d.fechaInicio.slice(0, 7) !== i.fechaInicio.slice(0, 7)) reiniciarAumentos(i);
+      i.fechaInicio = d.fechaInicio;
+      save(); render(); toast("Fecha de comienzo actualizada");
+      setTimeout(() => fichaAlumno(i.alumnoId), 50);
+    },
+  });
+}
+function formEditarInscripcion(insId) {
+  const i = inscById(insId);
+  const c = cursoById(i.cursoId);
+  const alumnoId = i.alumnoId;
+  openModal({
+    title: "Editar inscripción",
+    body: `<p><strong>${esc(c?.nombre)}</strong> · ${esc(nombreAlumno(alumnoById(alumnoId)))}</p>
+    <div class="form-grid">
+      ${esLibre(c) ? field("Horario elegido por el alumno", `<input name="horario" value="${esc(i.horario)}" placeholder="Ej: Lunes y miércoles de 9 a 15 h">`, true) : field("Horario", `<input value="${esc(c?.horario || "—")}" disabled>`, true)}
+      ${field("Fecha de inscripción", `<input name="fechaInscripcion" type="date" value="${esc(i.fechaInscripcion || "")}">`)}
+      ${field("Fecha de comienzo del curso *", `<input name="fechaInicio" type="date" required value="${esc(i.fechaInicio)}">`)}
+      ${field("Cuota mensual acordada *", `<input name="cuotaMensual" type="number" min="0" required value="${esc(i.cuotaMensual)}">`)}
+      ${field("Valor de la inscripción (matrícula)", `<input name="matricula" type="number" min="0" value="${esc(i.matricula ?? 0)}">`)}
+    </div>
+    ${esLibre(c) ? "" : '<p class="muted">Este curso tiene horario fijo. Para pasarlo a otro horario, dale de baja acá e inscribilo en el curso del otro horario.</p>'}`,
+    onSubmit: (d) => {
+      const nueva = Number(d.cuotaMensual) || 0;
+      const ult = [...(i.aumentos || [])].filter((x) => x.estado === "aplicado").sort((x, y) => cmpPeriod(y.desde, x.desde))[0];
+      if (ult && nueva !== Number(i.cuotaMensual)) ult.monto = nueva; // corrige el valor vigente
+      if (d.fechaInicio && d.fechaInicio.slice(0, 7) !== i.fechaInicio.slice(0, 7)) reiniciarAumentos(i);
+      Object.assign(i, d, { cuotaMensual: nueva, matricula: Number(d.matricula) || 0 });
+      save(); render(); toast("Inscripción actualizada");
+      setTimeout(() => fichaAlumno(alumnoId), 50);
     },
   });
 }
@@ -543,7 +1088,7 @@ function formPago(pre = {}) {
   const activas = db.inscripciones.filter((i) => i.estado === "activa" || i.id === pre.inscripcionId);
   if (!activas.length) return toast("No hay inscripciones activas");
   const insOpts = activas
-    .map((i) => ({ i, label: `${nombreAlumno(alumnoById(i.alumnoId))} — ${cursoById(i.cursoId)?.nombre || "?"}` }))
+    .map((i) => ({ i, label: `${nombreAlumno(alumnoById(i.alumnoId))} — ${insLabel(i)}` }))
     .sort((a, b) => a.label.localeCompare(b.label))
     .map(({ i, label }) => `<option value="${i.id}" ${i.id === pre.inscripcionId ? "selected" : ""}>${esc(label)}</option>`).join("");
   openModal({
@@ -567,7 +1112,7 @@ function formPago(pre = {}) {
         let p = addMonths(thisPeriod(), 1);
         for (let k = 0; k < 3 && cmpPeriod(p, fin) <= 0; k++, p = addMonths(p, 1)) {
           if (cmpPeriod(p, ins.fechaInicio.slice(0, 7)) >= 0 && !cuotas.some((c) => c.periodo === p))
-            cuotas.push({ periodo: p, monto: Number(ins.cuotaMensual), saldo: Number(ins.cuotaMensual) - db.pagos.filter((x) => x.inscripcionId === ins.id && x.periodo === p).reduce((s, x) => s + Number(x.monto), 0) });
+            cuotas.push({ periodo: p, monto: cuotaEn(ins, p), saldo: cuotaEn(ins, p) - db.pagos.filter((x) => x.inscripcionId === ins.id && x.periodo === p).reduce((s, x) => s + Number(x.monto), 0) });
         }
         const sel = $("#pg-periodo");
         const pend = cuotas.filter((c) => c.saldo > 0);
@@ -594,22 +1139,33 @@ function fichaAlumno(id) {
   const a = alumnoById(id);
   const ins = db.inscripciones.filter((i) => i.alumnoId === id);
   const body = `
-    <p><strong>DNI:</strong> ${esc(a.dni) || "—"} · <strong>Tel:</strong> ${esc(a.telefono) || "—"} · <strong>Email:</strong> ${esc(a.email) || "—"}</p>
+    <dl class="datos">${[
+      ["DNI", a.dni], ["Nacimiento", fmtDate(a.fechaNacimiento)], ["Nacionalidad", a.nacionalidad], ["Mail", a.email],
+      ["Domicilio", [a.domicilio, a.localidad].filter(Boolean).join(", ")], ["Celular", a.telefono], ["Tutor", a.telTutor],
+      ["Urgencias", a.telUrgencias], ["Enfermedad", a.enfermedad], ["Medicación", a.medicacion], ["Nos conoció por", a.comoConocio],
+    ].filter(([, v]) => v).map(([k, v]) => `<div><dt>${k}</dt><dd>${esc(v)}</dd></div>`).join("")}</dl>
     ${a.notas ? `<p class="muted">${esc(a.notas)}</p>` : ""}
     ${ins.length ? ins.map((i) => {
       const c = cursoById(i.cursoId);
       const cuotas = cuotasDeInscripcion(i);
       return `<div class="card ins-card" style="padding:14px">
         <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
-          <strong>${esc(c?.nombre)}</strong>
+          <strong>${esc(insLabel(i))}</strong>
           <span>${i.estado === "activa" ? '<span class="badge ok">Activa</span>' : `<span class="badge muted">${esc(i.estado)}</span>`}
+          <button type="button" class="btn link sm" data-fecha-ins="${i.id}">Fecha de comienzo</button>
+          <button type="button" class="btn link sm" data-edit-ins="${i.id}">Editar</button>
           ${i.estado === "activa" ? `<button type="button" class="btn link sm" data-baja="${i.id}">Dar de baja</button><button type="button" class="btn link sm" data-fin="${i.id}">Finalizó</button>` : `<button type="button" class="btn link sm" data-reactivar="${i.id}">Reactivar</button>`}</span>
         </div>
-        <p class="muted">Desde ${fmtDate(i.fechaInicio)} · Cuota ${money(i.cuotaMensual)}</p>
+        <p class="muted">${cmpPeriod(i.fechaInicio.slice(0, 7), thisPeriod()) > 0 ? `<span class="badge bordo">Comienza el ${fmtDate(i.fechaInicio)}</span>` : `Comenzó el ${fmtDate(i.fechaInicio)}`}${i.fechaInscripcion ? ` · Inscripto el ${fmtDate(i.fechaInscripcion)}` : ""} · Cuota ${money(i.cuotaMensual)}${Number(i.matricula) > 0 ? ` · Inscripción ${money(i.matricula)}` : ""}${esLibre(c) && !i.horario ? ' · <span class="badge warn">Horario a definir</span>' : ""}</p>
+        ${(i.aumentos || []).filter((x) => x.estado === "aplicado").length ? `<p class="muted">Aumentos: ${(i.aumentos || []).filter((x) => x.estado === "aplicado").sort((x, y) => cmpPeriod(x.desde, y.desde)).map((x) => `${periodLabel(x.desde)} +${pctFmt(x.pct)} → ${money(x.monto)}`).join(" · ")}</p>` : ""}
         <div class="chips">${cuotas.map((q) => `<span class="badge ${q.estado === "pagada" ? "ok" : q.estado === "vencida" ? "danger" : "warn"}" title="${q.estado}">${periodLabel(q.periodo)}</span>`).join("")}</div>
       </div>`;
     }).join("") : '<p class="muted">No está inscripto en ningún curso.</p>'}
-    <p><strong>Deuda total:</strong> ${money(deudaAlumno(id))}</p>
+    <p><strong>Deuda total (todos los cursos):</strong> ${money(deudaAlumno(id))}</p>
+    <div class="toolbar ficha-acciones">
+      <button type="button" class="btn ghost sm" data-editar-alumno>Editar datos</button>
+      <button type="button" class="btn ghost sm" data-inscribir-otro>Inscribir en otro curso</button>
+    </div>
     ${a.telefono ? `<p><a class="btn ghost sm" target="_blank" rel="noopener" href="https://wa.me/${esc(String(a.telefono).replace(/\D/g, ""))}">Abrir WhatsApp</a></p>` : ""}`;
   openModal({
     title: nombreAlumno(a),
@@ -626,6 +1182,10 @@ function fichaAlumno(id) {
       };
       form.querySelectorAll("[data-baja]").forEach((b) => (b.onclick = () => confirm("¿Dar de baja esta inscripción? Dejan de generarse cuotas.") && setEstado(b.dataset.baja, "baja")));
       form.querySelectorAll("[data-fin]").forEach((b) => (b.onclick = () => setEstado(b.dataset.fin, "finalizada")));
+      form.querySelectorAll("[data-fecha-ins]").forEach((b) => (b.onclick = () => { $("#modal").close(); formFechaComienzo(b.dataset.fechaIns); }));
+      form.querySelectorAll("[data-edit-ins]").forEach((b) => (b.onclick = () => { $("#modal").close(); formEditarInscripcion(b.dataset.editIns); }));
+      form.querySelector("[data-editar-alumno]").onclick = () => { $("#modal").close(); formAlumno(a, () => fichaAlumno(id)); };
+      form.querySelector("[data-inscribir-otro]").onclick = () => { $("#modal").close(); formInscripcion(id, true); };
       form.querySelectorAll("[data-reactivar]").forEach((b) => (b.onclick = () => setEstado(b.dataset.reactivar, "activa")));
     },
   });
@@ -709,7 +1269,7 @@ function demoData() {
   d.alumnos.forEach((a, k) => {
     const c = cursos[asign[k]];
     const inicio = addMonths(thisPeriod(), -((k % 3) + 1));
-    const ins = { id: uid(), alumnoId: a.id, cursoId: c.id, fechaInicio: `${inicio}-03`, cuotaMensual: c.cuotaMensual, matricula: c.matricula, estado: "activa" };
+    const ins = { id: uid(), creada: `${inicio}-03`, fechaInscripcion: `${inicio}-03`, alumnoId: a.id, cursoId: c.id, fechaInicio: `${inicio}-03`, cuotaMensual: c.cuotaMensual, matricula: c.matricula, estado: "activa" };
     d.inscripciones.push(ins);
     if (c.matricula > 0) d.pagos.push({ id: uid(), inscripcionId: ins.id, periodo: "matricula", monto: c.matricula, fecha: `${inicio}-03`, metodo: metodos[k % 3], nota: "" });
     // pagan todas menos algunas para tener deudas
@@ -722,3 +1282,4 @@ function demoData() {
 }
 
 render();
+actualizarIPC();
