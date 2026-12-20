@@ -1,10 +1,10 @@
 name: Actualizar IPC
 
-# Descarga el IPC mensual del INDEC (vía datos.gob.ar) y lo guarda en ipc.json,
-# que la app lee desde su propio sitio. Corre todos los días.
+# Descarga el IPC mensual del INDEC y lo guarda en ipc.json, que la app lee
+# desde su propio sitio. Corre cuatro veces por día por si una fuente falla.
 on:
   schedule:
-    - cron: "0 12 * * *" # 9:00 de Argentina
+    - cron: "0 0,6,12,18 * * *"
   workflow_dispatch:
   push:
     branches: [main]
@@ -19,18 +19,37 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Descargar IPC
+        shell: python
         run: |
-          URL="https://apis.datos.gob.ar/series/api/series/?ids=145.3_INGNACNAL_DICI_M_15&representation_mode=percent_change&last=48&format=json"
-          curl -sSf --retry 3 "$URL" -o /tmp/ipc_raw.json
-          jq '{fuente: "INDEC (datos.gob.ar)", ipc: (.data | map(select(.[1] != null) | {key: .[0][0:7], value: ((.[1] * 10000 | round) / 100)}) | from_entries)}' /tmp/ipc_raw.json > /tmp/ipc.json
-          test "$(jq '.ipc | length' /tmp/ipc.json)" -gt 0
-          if ! cmp -s /tmp/ipc.json ipc.json; then cp /tmp/ipc.json ipc.json; fi
-          cat ipc.json
+          import json, urllib.request
+          def get(url):
+              req = urllib.request.Request(url, headers={"User-Agent": "academia-zulana-ipc"})
+              with urllib.request.urlopen(req, timeout=60) as r:
+                  return json.load(r)
+          ipc, fuente = {}, ""
+          # 1) INDEC vía datos.gob.ar: índice nivel general (base dic 2016); la variación se calcula mes a mes
+          try:
+              d = get("https://apis.datos.gob.ar/series/api/series/?ids=148.3_INIVELNAL_DICI_M_26&last=60&format=json")["data"]
+              d = [(f[:7], v) for f, v in d if v is not None]
+              for (_, a), (mes, b) in zip(d, d[1:]):
+                  ipc[mes] = round((b / a - 1) * 100, 1)
+              fuente = "INDEC (datos.gob.ar)"
+          except Exception as e:
+              print("datos.gob.ar falló:", e)
+          # 2) Respaldo: ArgentinaDatos (publica la variación mensual del INDEC)
+          if not ipc:
+              d = get("https://api.argentinadatos.com/v1/finanzas/indices/inflacion")
+              for x in d[-60:]:
+                  ipc[x["fecha"][:7]] = round(float(x["valor"]), 1)
+              fuente = "INDEC (argentinadatos.com)"
+          assert ipc, "sin datos"
+          json.dump({"fuente": fuente, "ipc": dict(sorted(ipc.items()))}, open("ipc.json", "w"), ensure_ascii=False, indent=1)
+          print(open("ipc.json").read()[-400:])
       - name: Guardar cambios
         run: |
-          if git diff --quiet -- ipc.json && git ls-files --error-unmatch ipc.json >/dev/null 2>&1; then echo "Sin cambios"; exit 0; fi
+          git add ipc.json
+          if git diff --cached --quiet; then echo "Sin cambios"; exit 0; fi
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add ipc.json
           git commit -m "Actualizar IPC"
           git push
