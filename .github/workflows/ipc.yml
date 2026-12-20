@@ -29,7 +29,7 @@ jobs:
           ipc, fuente = {}, ""
           # 1) INDEC vía datos.gob.ar: índice nivel general (base dic 2016); la variación se calcula mes a mes
           try:
-              d = get("https://apis.datos.gob.ar/series/api/series/?ids=148.3_INIVELNAL_DICI_M_26&last=60&format=json")["data"]
+              d = get("https://apis.datos.gob.ar/series/api/series/?ids=145.3_INGNACNAL_DICI_M_15&last=60&format=json")["data"]
               d = [(f[:7], v) for f, v in d if v is not None]
               for (_, a), (mes, b) in zip(d, d[1:]):
                   ipc[mes] = round((b / a - 1) * 100, 1)
