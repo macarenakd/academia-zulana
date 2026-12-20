@@ -237,11 +237,11 @@ function numeroWhatsApp(tel) {
   else { const m = d.match(/^(\d{3,4})15(\d{6,7})$/); if (m && (m[1] + m[2]).length === 10) d = m[1] + m[2]; }
   return "549" + d;
 }
-const MSG_AUMENTO = "¡Hola {nombre}! Te escribimos de Academia Zulana. Como indica la normativa de inscripción, la cuota se actualiza cada 3 meses según el IPC. A partir de {mes}, la cuota de {curso} pasa de {anterior} a {cuota} (+{porcentaje}). Recordá que se abona del 1 al 10 de cada mes. ¡Gracias!";
+const MSG_AUMENTO = "¡Hola {nombre}! ¿Cómo estás? Queríamos avisarte que este mes corre un pequeño aumento: tu cuota mensual a partir de ahora es de {cuota}, correspondiente al curso de {curso}. Recordá que la fecha de pago es hasta el 10 del mes corriente. ¡Muchas gracias!";
 function mensajeAumento(x) {
   const a = alumnoById(x.ins.alumnoId);
   return (db.config.msgAumento || MSG_AUMENTO)
-    .replaceAll("{nombre}", a?.nombre || "").replaceAll("{curso}", insLabel(x.ins)).replaceAll("{mes}", `${MESES[Number(x.mes.slice(5, 7)) - 1].toLowerCase()} de ${x.mes.slice(0, 4)}`)
+    .replaceAll("{nombre}", a?.nombre || "").replaceAll("{curso}", cursoById(x.ins.cursoId)?.nombre || "").replaceAll("{mes}", `${MESES[Number(x.mes.slice(5, 7)) - 1].toLowerCase()} de ${x.mes.slice(0, 4)}`)
     .replaceAll("{anterior}", money(x.anterior)).replaceAll("{cuota}", money(x.nueva)).replaceAll("{porcentaje}", x.pct != null ? pctFmt(x.pct) : "");
 }
 const pctFmt = (n) => `${String(n).replace(".", ",")}%`;
