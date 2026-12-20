@@ -166,6 +166,9 @@ dialog .card { box-shadow: none; }
 .pasos li { margin-bottom: 8px; }
 #cfg-script { font-family: ui-monospace, Menlo, monospace; font-size: 12px; }
 
+.card-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 8px; }
+.card-head h2 { margin: 0; }
+
 /* ---------- Misc ---------- */
 .muted { color: var(--gris); font-size: 13px; }
 .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 24px; }

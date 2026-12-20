@@ -132,7 +132,7 @@ function cuotasDeInscripcion(ins) {
 
   for (let p = inicio; cmpPeriod(p, limite) <= 0; p = addMonths(p, 1)) {
     const dia = String(Math.min(Number(db.config.diaVencimiento) || 10, 28)).padStart(2, "0");
-    out.push({ ins, curso, periodo: p, monto: Number(ins.cuotaMensual), pagado: pagado(p), vence: `${p}-${dia}` });
+    out.push({ ins, curso, periodo: p, monto: cuotaEn(ins, p), pagado: pagado(p), vence: `${p}-${dia}` });
   }
   return out.map((c) => {
     const saldo = Math.max(c.monto - c.pagado, 0);
@@ -142,6 +142,108 @@ function cuotasDeInscripcion(ins) {
     return { ...c, saldo, estado };
   });
 }
+/* ---------------- Aumentos por IPC ----------------
+   Cada inscripción aumenta cada 3 meses desde su mes de inicio.
+   Para el aumento del mes M se suman los últimos 3 IPC publicados
+   al día 1 de M (normalmente M-4, M-3 y M-2). */
+// Cuota que corresponde a un período, según los aumentos aplicados
+function cuotaEn(ins, periodo) {
+  const aum = [...(ins.aumentos || [])].filter((a) => a.estado === "aplicado").sort((a, b) => cmpPeriod(a.desde, b.desde));
+  let v = aum.length ? Number(aum[0].anterior) : Number(ins.cuotaMensual);
+  for (const a of aum) if (cmpPeriod(a.desde, periodo) <= 0) v = Number(a.monto);
+  return v;
+}
+const IPC_URL = "https://apis.datos.gob.ar/series/api/series/?ids=145.3_INGNACNAL_DICI_M_15&representation_mode=percent_change&last=36&format=json";
+const ipcStore = () => (db.config.ipc ||= { oficial: {}, manual: {}, actualizado: "" });
+const ipcDe = (mes) => { const s = ipcStore(); return s.manual[mes] ?? s.oficial[mes]; };
+async function actualizarIPC(forzar = false) {
+  const st = ipcStore();
+  if (!forzar && st.actualizado === today()) return;
+  try {
+    const r = await fetch(IPC_URL);
+    const j = await r.json();
+    for (const [fecha, v] of j.data || []) if (v != null) st.oficial[fecha.slice(0, 7)] = Math.round(Number(v) * 100 * 100) / 100;
+    st.actualizado = today(); st.error = "";
+    save();
+    if (["panel", "ajustes"].includes(currentView)) render();
+    return true;
+  } catch (e) {
+    st.error = "No se pudo leer el IPC oficial. Podés cargarlo a mano en Ajustes."; save();
+    return false;
+  }
+}
+// Los 3 IPC a sumar para un aumento en el mes `mes`
+function ipcParaAumento(mes) {
+  const meses = [];
+  for (let m = addMonths(mes, -2); meses.length < 3 && cmpPeriod(m, addMonths(mes, -14)) > 0; m = addMonths(m, -1)) {
+    if (ipcDe(m) != null) meses.unshift(m); else if (meses.length) break;
+  }
+  if (meses.length < 3) return null;
+  return { meses, pct: Math.round(meses.reduce((s, m) => s + Number(ipcDe(m)), 0) * 100) / 100 };
+}
+const redondear = (v) => { const r = Number(db.config.redondeo) || 1000; return Math.round(v / r) * r; };
+// Meses en que le toca aumento a una inscripción (cada 3 meses desde el inicio, dentro de la duración)
+function mesesDeAumento(ins, hasta) {
+  const c = cursoById(ins.cursoId);
+  const ini = ins.fechaInicio.slice(0, 7);
+  const fin = addMonths(ini, (Number(c?.duracionMeses) || 1) - 1);
+  const out = [];
+  for (let m = addMonths(ini, 3); cmpPeriod(m, hasta) <= 0 && cmpPeriod(m, fin) <= 0; m = addMonths(m, 3)) out.push(m);
+  return out;
+}
+// Aumentos pendientes de aplicar hasta el mes `hasta` (incluido)
+function aumentosPendientes(hasta = thisPeriod()) {
+  const out = [];
+  for (const ins of db.inscripciones.filter((i) => i.estado === "activa")) {
+    for (const mes of mesesDeAumento(ins, hasta)) {
+      if ((ins.aumentos || []).some((a) => a.desde === mes)) continue;
+      const anterior = cuotaEn(ins, mes);
+      const ipc = ipcParaAumento(mes);
+      out.push({ ins, mes, anterior, ipc, nueva: ipc ? redondear(anterior * (1 + ipc.pct / 100)) : null });
+    }
+  }
+  return out.sort((a, b) => cmpPeriod(a.mes, b.mes) || nombreAlumno(alumnoById(a.ins.alumnoId)).localeCompare(nombreAlumno(alumnoById(b.ins.alumnoId))));
+}
+function aplicarAumento(insId, mes, omitir = false) {
+  const ins = inscById(insId);
+  const p = aumentosPendientes(mes).find((x) => x.ins.id === insId && x.mes === mes);
+  if (!p) return;
+  ins.aumentos ||= [];
+  if (omitir) ins.aumentos.push({ desde: mes, estado: "omitido", anterior: p.anterior, monto: p.anterior });
+  else {
+    if (!p.ipc) return toast("Falta el IPC de algún mes para calcular este aumento");
+    ins.aumentos.push({ desde: mes, estado: "aplicado", anterior: p.anterior, monto: p.nueva, pct: p.ipc.pct, ipcMeses: p.ipc.meses, fecha: today() });
+    if (!ins.aumentos.some((a) => a.estado === "aplicado" && cmpPeriod(a.desde, mes) > 0)) ins.cuotaMensual = p.nueva;
+  }
+}
+const pctFmt = (n) => `${String(n).replace(".", ",")}%`;
+const mesCorto = (m) => `${MESES[Number(m.slice(5, 7)) - 1].slice(0, 3)} ${m.slice(2, 4)}`;
+
+function cardAumentos() {
+  const mes = thisPeriod(), prox = addMonths(mes, 1);
+  const pend = aumentosPendientes(mes);
+  const proximos = aumentosPendientes(prox).filter((x) => x.mes === prox);
+  const fila = (x, acciones) => `<tr>
+      <td><strong>${esc(nombreAlumno(alumnoById(x.ins.alumnoId)))}</strong><div class="muted">${esc(insLabel(x.ins))}</div></td>
+      <td>${periodLabel(x.mes)}</td>
+      <td class="num">${money(x.anterior)}</td>
+      <td class="num">${x.ipc ? `<span title="IPC ${x.ipc.meses.map(mesCorto).join(" + ")}">+${pctFmt(x.ipc.pct)}</span>` : '<span class="badge warn">Falta IPC</span>'}</td>
+      <td class="num deuda">${x.nueva != null ? money(x.nueva) : "—"}</td>
+      ${acciones ? `<td class="actions">${x.ipc ? `<button class="btn gold sm" data-act="aplicar-aumento" data-ins="${x.ins.id}" data-mes="${x.mes}">Aplicar</button>` : ""}<button class="btn link danger" data-act="omitir-aumento" data-ins="${x.ins.id}" data-mes="${x.mes}">Omitir</button></td>` : ""}
+    </tr>`;
+  const tabla = (lista, acciones) => `<div class="table-wrap"><table>
+    <thead><tr><th>Alumno</th><th>Desde</th><th class="num">Cuota actual</th><th class="num">IPC</th><th class="num">Cuota nueva</th>${acciones ? "<th></th>" : ""}</tr></thead>
+    <tbody>${lista.map((x) => fila(x, acciones)).join("")}</tbody></table></div>`;
+  const ipcMes = ipcParaAumento(mes);
+  const err = ipcStore().error;
+  return `<div class="card">
+    <div class="card-head"><h2>Aumentos de cuota por IPC</h2>${pend.some((x) => x.ipc) ? `<button class="btn bordo sm" data-act="aplicar-todos">Aplicar todos</button>` : ""}</div>
+    <p class="muted">${ipcMes ? `Aumento de ${MESES[Number(mes.slice(5, 7)) - 1]}: IPC de ${ipcMes.meses.map((m) => MESES[Number(m.slice(5, 7)) - 1]).join(", ")} = <strong>+${pctFmt(ipcMes.pct)}</strong>.` : "Todavía no hay IPC suficiente para calcular el aumento de este mes."} ${err ? `<span class="badge warn">${esc(err)}</span>` : ""}</p>
+    ${pend.length ? tabla(pend, true) : '<div class="empty">No hay aumentos pendientes este mes.</div>'}
+    ${proximos.length ? `<h3 class="form-sub">Para avisar: aumentan en ${periodLabel(prox)}</h3>${tabla(proximos, false)}<p class="muted">Valores estimados con el IPC publicado hoy.</p>` : ""}
+  </div>`;
+}
+
 function todasLasCuotas() {
   return db.inscripciones.flatMap(cuotasDeInscripcion);
 }
@@ -239,6 +341,7 @@ function viewPanel() {
     <div class="kpi gold"><div class="label">Cuotas vencidas</div><div class="value">${vencidas.length}</div></div>
     <div class="kpi"><div class="label">Deuda total</div><div class="value">${money(deudaTotal)}</div></div>
   </div>
+  ${db.inscripciones.length ? cardAumentos() : ""}
   <div class="grid-2">
     <div class="card">
       <h2>Cuotas vencidas</h2>
@@ -445,9 +548,32 @@ function viewAjustes() {
       </div>
     </div>
   </div>
+  ${cardIPC()}
   ${cardFormularioOnline()}`;
 }
 
+function cardIPC() {
+  const st = ipcStore();
+  const meses = [];
+  for (let k = 13; k >= 2; k--) meses.push(addMonths(thisPeriod(), -k));
+  const r = Number(db.config.redondeo) || 1000;
+  return `<div class="card">
+    <h2>Aumentos por IPC</h2>
+    <p class="muted">Las cuotas aumentan cada 3 meses desde el mes de inicio de cada alumno, sumando los últimos 3 IPC publicados por el INDEC. La app lee el IPC oficial sola${st.actualizado ? ` (última consulta: ${fmtDate(st.actualizado)})` : ""}. Si falta un mes o querés corregirlo, escribilo en la columna “Manual”.</p>
+    ${st.error ? `<p><span class="badge warn">${esc(st.error)}</span></p>` : ""}
+    <div class="field" style="max-width:320px"><label>Redondear la cuota nueva a</label>
+      <select id="cfg-redondeo">${[100, 500, 1000].map((v) => `<option value="${v}" ${v === r ? "selected" : ""}>$ ${v.toLocaleString("es-AR")} más cercanos</option>`).join("")}</select></div>
+    <div class="table-wrap" style="margin-top:14px"><table>
+      <thead><tr><th>Mes</th><th class="num">IPC oficial</th><th>Manual</th></tr></thead>
+      <tbody>${meses.reverse().map((m) => `<tr><td>${periodLabel(m)}</td><td class="num">${st.oficial[m] != null ? pctFmt(st.oficial[m]) : '<span class="muted">sin dato</span>'}</td>
+        <td><input data-ipc-mes="${m}" inputmode="decimal" placeholder="%" value="${st.manual[m] != null ? String(st.manual[m]).replace(".", ",") : ""}" style="max-width:110px"></td></tr>`).join("")}</tbody>
+    </table></div>
+    <div class="toolbar" style="margin-top:14px">
+      <button class="btn bordo" data-act="guardar-ipc">Guardar</button>
+      <button class="btn ghost" data-act="actualizar-ipc">Actualizar IPC oficial</button>
+    </div>
+  </div>`;
+}
 function cardFormularioOnline() {
   const cfg = db.config;
   return `<div class="card">
@@ -567,6 +693,26 @@ const actions = {
     db.config.diaVencimiento = d;
     save(); render(); toast("Ajustes guardados");
   },
+  "aplicar-aumento": ({ ins, mes }) => { aplicarAumento(ins, mes); save(); render(); toast("Aumento aplicado"); },
+  "omitir-aumento": ({ ins, mes }) => {
+    if (!confirm("¿Omitir este aumento? La cuota sigue igual hasta el próximo aumento.")) return;
+    aplicarAumento(ins, mes, true); save(); render(); toast("Aumento omitido");
+  },
+  "aplicar-todos": () => {
+    const pend = aumentosPendientes().filter((x) => x.ipc);
+    if (!confirm(`¿Aplicar ${pend.length} aumento${pend.length === 1 ? "" : "s"}?`)) return;
+    pend.forEach((x) => aplicarAumento(x.ins.id, x.mes)); save(); render(); toast("Aumentos aplicados");
+  },
+  "actualizar-ipc": async () => { toast("Consultando IPC oficial…"); const ok = await actualizarIPC(true); render(); toast(ok ? "IPC actualizado" : "No se pudo leer el IPC oficial"); },
+  "guardar-ipc": () => {
+    const st = ipcStore();
+    document.querySelectorAll("[data-ipc-mes]").forEach((inp) => {
+      const v = inp.value.trim().replace(",", ".");
+      if (v === "") delete st.manual[inp.dataset.ipcMes]; else st.manual[inp.dataset.ipcMes] = Number(v);
+    });
+    db.config.redondeo = Number($("#cfg-redondeo").value) || 1000;
+    save(); render(); toast("Ajustes de IPC guardados");
+  },
   "copiar-script": async () => {
     const t = $("#cfg-script");
     try { await navigator.clipboard.writeText(t.value); } catch { t.select(); document.execCommand("copy"); }
@@ -596,12 +742,12 @@ const actions = {
   backup: () => download(`zulana-backup-${today()}.json`, JSON.stringify(db, null, 2), "application/json"),
   demo: () => {
     if (db.alumnos.length && !confirm("Esto reemplaza los datos actuales por datos de ejemplo. ¿Continuar?")) return;
-    const keep = { formUrl: db.config.formUrl, formClave: db.config.formClave };
+    const keep = { formUrl: db.config.formUrl, formClave: db.config.formClave, ipc: db.config.ipc, redondeo: db.config.redondeo };
     db = demoData(); Object.assign(db.config, keep); save(); go("panel"); toast("Datos de ejemplo cargados");
   },
   reset: () => {
     if (!confirm("¿Borrar TODOS los datos? Esta acción no se puede deshacer.")) return;
-    const keep = { formUrl: db.config.formUrl, formClave: db.config.formClave };
+    const keep = { formUrl: db.config.formUrl, formClave: db.config.formClave, ipc: db.config.ipc, redondeo: db.config.redondeo };
     db = defaultData(); Object.assign(db.config, keep); save(); go("panel"); toast("Datos borrados");
   },
 };
@@ -858,7 +1004,10 @@ function formEditarInscripcion(insId) {
     </div>
     ${esLibre(c) ? "" : '<p class="muted">Este curso tiene horario fijo. Para pasarlo a otro horario, dale de baja acá e inscribilo en el curso del otro horario.</p>'}`,
     onSubmit: (d) => {
-      Object.assign(i, d, { cuotaMensual: Number(d.cuotaMensual) || 0, matricula: Number(d.matricula) || 0 });
+      const nueva = Number(d.cuotaMensual) || 0;
+      const ult = [...(i.aumentos || [])].filter((x) => x.estado === "aplicado").sort((x, y) => cmpPeriod(y.desde, x.desde))[0];
+      if (ult && nueva !== Number(i.cuotaMensual)) ult.monto = nueva; // corrige el valor vigente
+      Object.assign(i, d, { cuotaMensual: nueva, matricula: Number(d.matricula) || 0 });
       save(); render(); toast("Inscripción actualizada");
       setTimeout(() => fichaAlumno(alumnoId), 50);
     },
@@ -893,7 +1042,7 @@ function formPago(pre = {}) {
         let p = addMonths(thisPeriod(), 1);
         for (let k = 0; k < 3 && cmpPeriod(p, fin) <= 0; k++, p = addMonths(p, 1)) {
           if (cmpPeriod(p, ins.fechaInicio.slice(0, 7)) >= 0 && !cuotas.some((c) => c.periodo === p))
-            cuotas.push({ periodo: p, monto: Number(ins.cuotaMensual), saldo: Number(ins.cuotaMensual) - db.pagos.filter((x) => x.inscripcionId === ins.id && x.periodo === p).reduce((s, x) => s + Number(x.monto), 0) });
+            cuotas.push({ periodo: p, monto: cuotaEn(ins, p), saldo: cuotaEn(ins, p) - db.pagos.filter((x) => x.inscripcionId === ins.id && x.periodo === p).reduce((s, x) => s + Number(x.monto), 0) });
         }
         const sel = $("#pg-periodo");
         const pend = cuotas.filter((c) => c.saldo > 0);
@@ -937,6 +1086,7 @@ function fichaAlumno(id) {
           ${i.estado === "activa" ? `<button type="button" class="btn link sm" data-baja="${i.id}">Dar de baja</button><button type="button" class="btn link sm" data-fin="${i.id}">Finalizó</button>` : `<button type="button" class="btn link sm" data-reactivar="${i.id}">Reactivar</button>`}</span>
         </div>
         <p class="muted">Desde ${fmtDate(i.fechaInicio)} · Cuota ${money(i.cuotaMensual)}${Number(i.matricula) > 0 ? ` · Inscripción ${money(i.matricula)}` : ""}${esLibre(c) && !i.horario ? ' · <span class="badge warn">Horario a definir</span>' : ""}</p>
+        ${(i.aumentos || []).filter((x) => x.estado === "aplicado").length ? `<p class="muted">Aumentos: ${(i.aumentos || []).filter((x) => x.estado === "aplicado").sort((x, y) => cmpPeriod(x.desde, y.desde)).map((x) => `${periodLabel(x.desde)} +${pctFmt(x.pct)} → ${money(x.monto)}`).join(" · ")}</p>` : ""}
         <div class="chips">${cuotas.map((q) => `<span class="badge ${q.estado === "pagada" ? "ok" : q.estado === "vencida" ? "danger" : "warn"}" title="${q.estado}">${periodLabel(q.periodo)}</span>`).join("")}</div>
       </div>`;
     }).join("") : '<p class="muted">No está inscripto en ningún curso.</p>'}
@@ -1060,3 +1210,4 @@ function demoData() {
 }
 
 render();
+actualizarIPC();
