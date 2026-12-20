@@ -14,6 +14,8 @@ const defaultData = () => ({
 });
 
 let db = load();
+// Inscripciones cargadas antes de los aumentos automáticos: su cuota ya está al día, aumentan desde ahora
+db.inscripciones.forEach((i) => { if (!i.creada) i.creada = today(); });
 if (!db.config.formClave) { db.config.formClave = [...crypto.getRandomValues(new Uint8Array(12))].map((b) => b.toString(16).padStart(2, "0")).join(""); save(); }
 let currentView = "panel";
 const ui = { alumnosQ: "", pagosMes: "", cuotasFiltro: "todas", cuotasQ: "" };
@@ -165,6 +167,7 @@ async function actualizarIPC(forzar = false) {
     for (const [fecha, v] of j.data || []) if (v != null) st.oficial[fecha.slice(0, 7)] = Math.round(Number(v) * 100 * 100) / 100;
     st.actualizado = today(); st.error = "";
     save();
+    autoAplicarAumentos(); save();
     if (["panel", "ajustes"].includes(currentView)) render();
     return true;
   } catch (e) {
@@ -188,7 +191,9 @@ function mesesDeAumento(ins, hasta) {
   const ini = ins.fechaInicio.slice(0, 7);
   const fin = addMonths(ini, (Number(c?.duracionMeses) || 1) - 1);
   const out = [];
-  for (let m = addMonths(ini, 3); cmpPeriod(m, hasta) <= 0 && cmpPeriod(m, fin) <= 0; m = addMonths(m, 3)) out.push(m);
+  // Solo meses posteriores a la carga en la app: la cuota cargada ya incluye los aumentos anteriores
+  const desde = (ins.creada || today()).slice(0, 7);
+  for (let m = addMonths(ini, 3); cmpPeriod(m, hasta) <= 0 && cmpPeriod(m, fin) <= 0; m = addMonths(m, 3)) if (cmpPeriod(m, desde) > 0) out.push(m);
   return out;
 }
 // Aumentos pendientes de aplicar hasta el mes `hasta` (incluido)
@@ -216,31 +221,63 @@ function aplicarAumento(insId, mes, omitir = false) {
     if (!ins.aumentos.some((a) => a.estado === "aplicado" && cmpPeriod(a.desde, mes) > 0)) ins.cuotaMensual = p.nueva;
   }
 }
+// Aplica solos los aumentos que ya corresponden y tienen IPC
+function autoAplicarAumentos() {
+  const pend = aumentosPendientes().filter((x) => x.ipc);
+  pend.forEach((x) => aplicarAumento(x.ins.id, x.mes));
+  return pend.length;
+}
+// WhatsApp
+function numeroWhatsApp(tel) {
+  let d = String(tel || "").replace(/\D/g, "");
+  if (!d) return "";
+  if (d.startsWith("54")) d = d.slice(2);
+  d = d.replace(/^9/, "").replace(/^0/, "");
+  if (d.length === 12 && d.startsWith("11") && d.slice(2, 4) === "15") d = "11" + d.slice(4);
+  else { const m = d.match(/^(\d{3,4})15(\d{6,7})$/); if (m && (m[1] + m[2]).length === 10) d = m[1] + m[2]; }
+  return "549" + d;
+}
+const MSG_AUMENTO = "¡Hola {nombre}! Te escribimos de Academia Zulana. Como indica la normativa de inscripción, la cuota se actualiza cada 3 meses según el IPC. A partir de {mes}, la cuota de {curso} pasa de {anterior} a {cuota} (+{porcentaje}). Recordá que se abona del 1 al 10 de cada mes. ¡Gracias!";
+function mensajeAumento(x) {
+  const a = alumnoById(x.ins.alumnoId);
+  return (db.config.msgAumento || MSG_AUMENTO)
+    .replaceAll("{nombre}", a?.nombre || "").replaceAll("{curso}", insLabel(x.ins)).replaceAll("{mes}", `${MESES[Number(x.mes.slice(5, 7)) - 1].toLowerCase()} de ${x.mes.slice(0, 4)}`)
+    .replaceAll("{anterior}", money(x.anterior)).replaceAll("{cuota}", money(x.nueva)).replaceAll("{porcentaje}", x.pct != null ? pctFmt(x.pct) : "");
+}
 const pctFmt = (n) => `${String(n).replace(".", ",")}%`;
 const mesCorto = (m) => `${MESES[Number(m.slice(5, 7)) - 1].slice(0, 3)} ${m.slice(2, 4)}`;
 
 function cardAumentos() {
   const mes = thisPeriod(), prox = addMonths(mes, 1);
-  const pend = aumentosPendientes(mes);
-  const proximos = aumentosPendientes(prox).filter((x) => x.mes === prox);
-  const fila = (x, acciones) => `<tr>
-      <td><strong>${esc(nombreAlumno(alumnoById(x.ins.alumnoId)))}</strong><div class="muted">${esc(insLabel(x.ins))}</div></td>
-      <td>${periodLabel(x.mes)}</td>
+  // Aumentos de este mes (ya aplicados solos) y los que esperan IPC
+  const delMes = db.inscripciones.flatMap((ins) => (ins.aumentos || []).filter((x) => x.estado === "aplicado" && x.desde === mes)
+    .map((x) => ({ ins, mes, anterior: Number(x.anterior), nueva: Number(x.monto), pct: x.pct, meses: x.ipcMeses, avisado: x.avisado })));
+  const sinIPC = aumentosPendientes(mes).filter((x) => !x.ipc);
+  const proximos = aumentosPendientes(prox).filter((x) => x.mes === prox && x.ipc)
+    .map((x) => ({ ...x, pct: x.ipc.pct, meses: x.ipc.meses, avisado: x.ins.avisos?.[prox] }));
+  const fila = (x) => {
+    const a = alumnoById(x.ins.alumnoId);
+    const tel = numeroWhatsApp(a?.telefono || a?.telTutor);
+    return `<tr>
+      <td><strong>${esc(nombreAlumno(a))}</strong><div class="muted">${esc(insLabel(x.ins))}</div></td>
       <td class="num">${money(x.anterior)}</td>
-      <td class="num">${x.ipc ? `<span title="IPC ${x.ipc.meses.map(mesCorto).join(" + ")}">+${pctFmt(x.ipc.pct)}</span>` : '<span class="badge warn">Falta IPC</span>'}</td>
-      <td class="num deuda">${x.nueva != null ? money(x.nueva) : "—"}</td>
-      ${acciones ? `<td class="actions">${x.ipc ? `<button class="btn gold sm" data-act="aplicar-aumento" data-ins="${x.ins.id}" data-mes="${x.mes}">Aplicar</button>` : ""}<button class="btn link danger" data-act="omitir-aumento" data-ins="${x.ins.id}" data-mes="${x.mes}">Omitir</button></td>` : ""}
+      <td class="num"><span title="IPC ${(x.meses || []).map(mesCorto).join(" + ")}">+${pctFmt(x.pct)}</span></td>
+      <td class="num deuda">${money(x.nueva)}</td>
+      <td class="actions">${tel ? `<button class="btn ${x.avisado ? "link" : "gold sm"}" data-act="avisar-aumento" data-ins="${x.ins.id}" data-mes="${x.mes}">${x.avisado ? "✓ Avisado · reenviar" : "Avisar por WhatsApp"}</button>` : '<span class="muted">Sin celular</span>'}</td>
     </tr>`;
-  const tabla = (lista, acciones) => `<div class="table-wrap"><table>
-    <thead><tr><th>Alumno</th><th>Desde</th><th class="num">Cuota actual</th><th class="num">IPC</th><th class="num">Cuota nueva</th>${acciones ? "<th></th>" : ""}</tr></thead>
-    <tbody>${lista.map((x) => fila(x, acciones)).join("")}</tbody></table></div>`;
+  };
+  const tabla = (lista) => `<div class="table-wrap"><table>
+    <thead><tr><th>Alumno</th><th class="num">Cuota anterior</th><th class="num">IPC</th><th class="num">Cuota nueva</th><th></th></tr></thead>
+    <tbody>${lista.map(fila).join("")}</tbody></table></div>`;
   const ipcMes = ipcParaAumento(mes);
   const err = ipcStore().error;
+  const mesNom = (m) => MESES[Number(m.slice(5, 7)) - 1];
   return `<div class="card">
-    <div class="card-head"><h2>Aumentos de cuota por IPC</h2>${pend.some((x) => x.ipc) ? `<button class="btn bordo sm" data-act="aplicar-todos">Aplicar todos</button>` : ""}</div>
-    <p class="muted">${ipcMes ? `Aumento de ${MESES[Number(mes.slice(5, 7)) - 1]}: IPC de ${ipcMes.meses.map((m) => MESES[Number(m.slice(5, 7)) - 1]).join(", ")} = <strong>+${pctFmt(ipcMes.pct)}</strong>.` : "Todavía no hay IPC suficiente para calcular el aumento de este mes."} ${err ? `<span class="badge warn">${esc(err)}</span>` : ""}</p>
-    ${pend.length ? tabla(pend, true) : '<div class="empty">No hay aumentos pendientes este mes.</div>'}
-    ${proximos.length ? `<h3 class="form-sub">Para avisar: aumentan en ${periodLabel(prox)}</h3>${tabla(proximos, false)}<p class="muted">Valores estimados con el IPC publicado hoy.</p>` : ""}
+    <h2>Aumentos del mes</h2>
+    <p class="muted">${ipcMes ? `Aumento de ${mesNom(mes)}: IPC de ${ipcMes.meses.map(mesNom).join(", ")} = <strong>+${pctFmt(ipcMes.pct)}</strong>. Se aplica solo a cada alumno que cumple 3 meses.` : "Todavía no hay IPC suficiente para calcular el aumento de este mes."} ${err ? `<span class="badge warn">${esc(err)}</span>` : ""}</p>
+    ${delMes.length ? tabla(delMes) : '<div class="empty">Ningún alumno tiene aumento este mes.</div>'}
+    ${sinIPC.length ? `<p class="muted"><span class="badge warn">${sinIPC.length} aumento${sinIPC.length === 1 ? "" : "s"} esperando el IPC</span> Se aplican solos cuando esté el dato, o cargalo a mano en Ajustes.</p>` : ""}
+    ${proximos.length ? `<h3 class="form-sub">Aumentan en ${periodLabel(prox)} (estimado)</h3>${tabla(proximos)}<p class="muted">Valor estimado con el IPC publicado hoy. Se confirma solo el 1 de ${mesNom(prox).toLowerCase()}.</p>` : ""}
   </div>`;
 }
 
@@ -297,6 +334,7 @@ function go(view) {
   window.scrollTo(0, 0);
 }
 function render() {
+  if (autoAplicarAumentos()) save();
   const views = { panel: viewPanel, alumnos: viewAlumnos, cursos: viewCursos, cuotas: viewCuotas, pagos: viewPagos, ajustes: viewAjustes };
   $("#app").innerHTML = views[currentView]();
   etiquetarTablas($("#app"));
@@ -559,7 +597,7 @@ function cardIPC() {
   const r = Number(db.config.redondeo) || 1000;
   return `<div class="card">
     <h2>Aumentos por IPC</h2>
-    <p class="muted">Las cuotas aumentan cada 3 meses desde el mes de inicio de cada alumno, sumando los últimos 3 IPC publicados por el INDEC. La app lee el IPC oficial sola${st.actualizado ? ` (última consulta: ${fmtDate(st.actualizado)})` : ""}. Si falta un mes o querés corregirlo, escribilo en la columna “Manual”.</p>
+    <p class="muted">Las cuotas aumentan solas cada 3 meses desde el mes de inicio de cada alumno, sumando los últimos 3 IPC publicados por el INDEC. La app lee el IPC oficial sola${st.actualizado ? ` (última consulta: ${fmtDate(st.actualizado)})` : ""}. Si falta un mes o querés corregirlo, escribilo en la columna “Manual”.</p>
     ${st.error ? `<p><span class="badge warn">${esc(st.error)}</span></p>` : ""}
     <div class="field" style="max-width:320px"><label>Redondear la cuota nueva a</label>
       <select id="cfg-redondeo">${[100, 500, 1000].map((v) => `<option value="${v}" ${v === r ? "selected" : ""}>$ ${v.toLocaleString("es-AR")} más cercanos</option>`).join("")}</select></div>
@@ -568,6 +606,9 @@ function cardIPC() {
       <tbody>${meses.reverse().map((m) => `<tr><td>${periodLabel(m)}</td><td class="num">${st.oficial[m] != null ? pctFmt(st.oficial[m]) : '<span class="muted">sin dato</span>'}</td>
         <td><input data-ipc-mes="${m}" inputmode="decimal" placeholder="%" value="${st.manual[m] != null ? String(st.manual[m]).replace(".", ",") : ""}" style="max-width:110px"></td></tr>`).join("")}</tbody>
     </table></div>
+    <div class="field" style="margin-top:16px"><label>Mensaje de WhatsApp para avisar el aumento</label>
+      <textarea id="cfg-msg" rows="5">${esc(db.config.msgAumento || MSG_AUMENTO)}</textarea>
+      <p class="muted" style="margin:6px 0 0">Podés usar {nombre}, {curso}, {mes}, {anterior}, {cuota} y {porcentaje}.</p></div>
     <div class="toolbar" style="margin-top:14px">
       <button class="btn bordo" data-act="guardar-ipc">Guardar</button>
       <button class="btn ghost" data-act="actualizar-ipc">Actualizar IPC oficial</button>
@@ -693,15 +734,16 @@ const actions = {
     db.config.diaVencimiento = d;
     save(); render(); toast("Ajustes guardados");
   },
-  "aplicar-aumento": ({ ins, mes }) => { aplicarAumento(ins, mes); save(); render(); toast("Aumento aplicado"); },
-  "omitir-aumento": ({ ins, mes }) => {
-    if (!confirm("¿Omitir este aumento? La cuota sigue igual hasta el próximo aumento.")) return;
-    aplicarAumento(ins, mes, true); save(); render(); toast("Aumento omitido");
-  },
-  "aplicar-todos": () => {
-    const pend = aumentosPendientes().filter((x) => x.ipc);
-    if (!confirm(`¿Aplicar ${pend.length} aumento${pend.length === 1 ? "" : "s"}?`)) return;
-    pend.forEach((x) => aplicarAumento(x.ins.id, x.mes)); save(); render(); toast("Aumentos aplicados");
+  "avisar-aumento": ({ ins, mes }) => {
+    const i = inscById(ins);
+    const ap = (i.aumentos || []).find((x) => x.desde === mes && x.estado === "aplicado");
+    const x = ap ? { ins: i, mes, anterior: ap.anterior, nueva: ap.monto, pct: ap.pct }
+      : (() => { const p = aumentosPendientes(mes).find((y) => y.ins.id === ins && y.mes === mes); return p && { ...p, pct: p.ipc?.pct }; })();
+    if (!x) return;
+    const a = alumnoById(i.alumnoId);
+    window.open(`https://wa.me/${numeroWhatsApp(a?.telefono || a?.telTutor)}?text=${encodeURIComponent(mensajeAumento(x))}`, "_blank");
+    if (ap) ap.avisado = today(); else { i.avisos ||= {}; i.avisos[mes] = today(); }
+    save(); render();
   },
   "actualizar-ipc": async () => { toast("Consultando IPC oficial…"); const ok = await actualizarIPC(true); render(); toast(ok ? "IPC actualizado" : "No se pudo leer el IPC oficial"); },
   "guardar-ipc": () => {
@@ -711,6 +753,7 @@ const actions = {
       if (v === "") delete st.manual[inp.dataset.ipcMes]; else st.manual[inp.dataset.ipcMes] = Number(v);
     });
     db.config.redondeo = Number($("#cfg-redondeo").value) || 1000;
+    db.config.msgAumento = $("#cfg-msg").value.trim() || MSG_AUMENTO;
     save(); render(); toast("Ajustes de IPC guardados");
   },
   "copiar-script": async () => {
@@ -742,12 +785,12 @@ const actions = {
   backup: () => download(`zulana-backup-${today()}.json`, JSON.stringify(db, null, 2), "application/json"),
   demo: () => {
     if (db.alumnos.length && !confirm("Esto reemplaza los datos actuales por datos de ejemplo. ¿Continuar?")) return;
-    const keep = { formUrl: db.config.formUrl, formClave: db.config.formClave, ipc: db.config.ipc, redondeo: db.config.redondeo };
+    const keep = { formUrl: db.config.formUrl, formClave: db.config.formClave, ipc: db.config.ipc, redondeo: db.config.redondeo, msgAumento: db.config.msgAumento };
     db = demoData(); Object.assign(db.config, keep); save(); go("panel"); toast("Datos de ejemplo cargados");
   },
   reset: () => {
     if (!confirm("¿Borrar TODOS los datos? Esta acción no se puede deshacer.")) return;
-    const keep = { formUrl: db.config.formUrl, formClave: db.config.formClave, ipc: db.config.ipc, redondeo: db.config.redondeo };
+    const keep = { formUrl: db.config.formUrl, formClave: db.config.formClave, ipc: db.config.ipc, redondeo: db.config.redondeo, msgAumento: db.config.msgAumento };
     db = defaultData(); Object.assign(db.config, keep); save(); go("panel"); toast("Datos borrados");
   },
 };
@@ -811,7 +854,7 @@ function formAlumno(a = null, despues = null) {
       const alumno = { id: uid(), fechaAlta: today(), ...datos };
       db.alumnos.push(alumno);
       if (cursoId) {
-        const ins = { id: uid(), estado: "activa", alumnoId: alumno.id, cursoId, fechaInicio: fechaInicio || today(), cuotaMensual: Number(cuotaMensual) || 0, matricula: Number(matricula) || 0, horario: horario || "" };
+        const ins = { id: uid(), creada: today(), estado: "activa", alumnoId: alumno.id, cursoId, fechaInicio: fechaInicio || today(), cuotaMensual: Number(cuotaMensual) || 0, matricula: Number(matricula) || 0, horario: horario || "" };
         db.inscripciones.push(ins);
         registrarPagoMatricula(ins, { pagoMatricula, medioMatricula });
       }
@@ -946,7 +989,7 @@ function formCurso(c = null) {
 
 function crearInscripcion(d) {
   const { pagoMatricula, medioMatricula, ...datos } = d;
-  const ins = { id: uid(), estado: "activa", horario: "", ...datos, cuotaMensual: Number(datos.cuotaMensual) || 0, matricula: Number(datos.matricula) || 0 };
+  const ins = { id: uid(), creada: today(), estado: "activa", horario: "", ...datos, cuotaMensual: Number(datos.cuotaMensual) || 0, matricula: Number(datos.matricula) || 0 };
   db.inscripciones.push(ins);
   registrarPagoMatricula(ins, d);
 }
@@ -1197,7 +1240,7 @@ function demoData() {
   d.alumnos.forEach((a, k) => {
     const c = cursos[asign[k]];
     const inicio = addMonths(thisPeriod(), -((k % 3) + 1));
-    const ins = { id: uid(), alumnoId: a.id, cursoId: c.id, fechaInicio: `${inicio}-03`, cuotaMensual: c.cuotaMensual, matricula: c.matricula, estado: "activa" };
+    const ins = { id: uid(), creada: `${inicio}-03`, alumnoId: a.id, cursoId: c.id, fechaInicio: `${inicio}-03`, cuotaMensual: c.cuotaMensual, matricula: c.matricula, estado: "activa" };
     d.inscripciones.push(ins);
     if (c.matricula > 0) d.pagos.push({ id: uid(), inscripcionId: ins.id, periodo: "matricula", monto: c.matricula, fecha: `${inicio}-03`, metodo: metodos[k % 3], nota: "" });
     // pagan todas menos algunas para tener deudas
