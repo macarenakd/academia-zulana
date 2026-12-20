@@ -52,6 +52,7 @@ const cmpPeriod = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
 const alumnoById = (id) => db.alumnos.find((a) => a.id === id);
 const cursoById = (id) => db.cursos.find((c) => c.id === id);
 const inscById = (id) => db.inscripciones.find((i) => i.id === id);
+const cursoLabel = (c) => (c ? `${c.nombre}${c.horario ? ` — ${c.horario}` : ""}` : "?");
 const nombreAlumno = (a) => (a ? `${a.apellido}, ${a.nombre}` : "—");
 
 function toast(msg) {
@@ -246,7 +247,7 @@ function viewAlumnos() {
                   <td>${esc(a.telefono)}</td>
                   <td><div class="chips">${
                     ins
-                      .map((i) => `<span class="badge ${i.estado === "activa" ? "bordo" : "muted"}">${esc(cursoById(i.cursoId)?.nombre || "?")}${i.estado !== "activa" ? ` (${i.estado})` : ""}</span>`)
+                      .map((i) => `<span class="badge ${i.estado === "activa" ? "bordo" : "muted"}">${esc(cursoLabel(cursoById(i.cursoId)))}${i.estado !== "activa" ? ` (${i.estado})` : ""}</span>`)
                       .join("") || '<span class="muted">Sin cursos</span>'
                   }</div></td>
                   <td class="num">${deuda > 0 ? `<span class="badge danger">${money(deuda)}</span>` : '<span class="badge ok">Al día</span>'}</td>
@@ -319,7 +320,7 @@ function tablaCuotas(cuotas, compacto) {
       .map(
         (c) => `<tr>
         <td>${esc(nombreAlumno(alumnoById(c.ins.alumnoId)))}</td>
-        <td>${esc(c.curso.nombre)}</td>
+        <td>${esc(cursoLabel(c.curso))}</td>
         <td>${periodLabel(c.periodo)}</td>
         ${compacto ? "" : `<td>${fmtDate(c.vence)}</td>`}
         <td class="num ${c.saldo > 0 ? "deuda" : ""}">${c.saldo > 0 ? money(c.saldo) : money(c.monto)}</td>
@@ -567,7 +568,7 @@ const COMO_CONOCIO = ["Recomendación", "Redes sociales", "Soy de la zona"];
 function formAlumno(a = null) {
   const nuevo = !a;
   const opt = (v, sel) => `<option ${norm(v) === norm(sel) ? "selected" : ""}>${esc(v)}</option>`;
-  const cursosOpts = `<option value="">— Inscribir más tarde —</option>` + db.cursos.map((c) => `<option value="${c.id}">${esc(c.nombre)}</option>`).join("");
+  const cursosOpts = `<option value="">— Inscribir más tarde —</option>` + [...db.cursos].sort((x, y) => cursoLabel(x).localeCompare(cursoLabel(y))).map((c) => `<option value="${c.id}">${esc(cursoLabel(c))}</option>`).join("");
   openModal({
     title: nuevo ? "Nuevo alumno" : "Editar alumno",
     body: `<div class="form-grid">
@@ -593,9 +594,8 @@ function formAlumno(a = null) {
     </div>
     ${nuevo ? `<h3 class="form-sub">Inscripción</h3>
     ${db.cursos.length ? `<div class="form-grid">
-      ${field("Curso", `<select name="cursoId" id="al-curso">${cursosOpts}</select>`, true)}
-      <p class="muted full" id="al-curso-hint" hidden></p>
-      ${field("Horario elegido", `<input name="horario" id="al-horario" placeholder="Ej: Martes 14.30 h o A coordinar">`)}
+      ${field("Curso y horario", `<select name="cursoId" id="al-curso">${cursosOpts}</select>`, true)}
+      <p class="muted full online-hint" id="al-curso-hint" hidden></p>
       ${field("Fecha de inicio", `<input name="fechaInicio" type="date" value="${today()}">`)}
       ${field("Cuota mensual", `<input name="cuotaMensual" id="al-cuota" type="number" min="0">`)}
       ${field("Matrícula", `<input name="matricula" id="al-mat" type="number" min="0">`)}
@@ -607,7 +607,6 @@ function formAlumno(a = null) {
           const c = cursoById(curso.value);
           $("#al-cuota").value = c ? c.cuotaMensual : "";
           $("#al-mat").value = c ? (c.matricula ?? 0) : "";
-          if (c && !$("#al-horario").value && c.horario) $("#al-horario").placeholder = c.horario;
         };
         curso.onchange = sync;
         sync();
@@ -616,7 +615,7 @@ function formAlumno(a = null) {
       if (btn) btn.onclick = () => buscarFormularioOnline(form);
     },
     onSubmit: (d) => {
-      const { cursoId, horario, fechaInicio, cuotaMensual, matricula, ...datos } = d;
+      const { cursoId, fechaInicio, cuotaMensual, matricula, ...datos } = d;
       if (a) { Object.assign(a, datos); save(); render(); toast("Alumno actualizado"); return; }
       const dniLimpio = String(datos.dni || "").replace(/\D/g, "");
       if (dniLimpio && db.alumnos.some((x) => String(x.dni || "").replace(/\D/g, "") === dniLimpio)) {
@@ -625,7 +624,7 @@ function formAlumno(a = null) {
       const alumno = { id: uid(), fechaAlta: today(), ...datos };
       db.alumnos.push(alumno);
       if (cursoId) {
-        db.inscripciones.push({ id: uid(), estado: "activa", alumnoId: alumno.id, cursoId, fechaInicio: fechaInicio || today(), cuotaMensual: Number(cuotaMensual) || 0, matricula: Number(matricula) || 0, horario });
+        db.inscripciones.push({ id: uid(), estado: "activa", alumnoId: alumno.id, cursoId, fechaInicio: fechaInicio || today(), cuotaMensual: Number(cuotaMensual) || 0, matricula: Number(matricula) || 0 });
       }
       save(); render(); toast(cursoId ? "Alumno creado e inscripto" : "Alumno creado");
     },
@@ -672,12 +671,6 @@ function fechaISO(s) {
   return "";
 }
 const titulo = (s) => String(s || "").toLowerCase().replace(/(^|\s)\S/g, (c) => c.toUpperCase());
-function cursoParecido(texto) {
-  const t = norm(texto);
-  if (!t) return null;
-  return db.cursos.find((c) => norm(c.nombre) === t) || db.cursos.find((c) => t.includes(norm(c.nombre)) || norm(c.nombre).includes(t)) || null;
-}
-
 async function buscarFormularioOnline(form) {
   const res = $("#al-online-res");
   const cfg = db.config;
@@ -727,12 +720,10 @@ function completarDesdeFormulario(form, f) {
     if (op) sel.value = op.value;
     else { sel.add(new Option(titulo(f.comoConocio), titulo(f.comoConocio), true, true)); }
   }
-  set("horario", f._horario);
-  if (form.cursoId) {
-    const c = cursoParecido(f._curso);
-    const hint = $("#al-curso-hint");
-    if (c) { form.cursoId.value = c.id; form.cursoId.dispatchEvent(new Event("change")); hint.hidden = true; }
-    else if (f._curso) { hint.hidden = false; hint.innerHTML = `En el formulario eligió <strong>${esc(titulo(f._curso))}</strong>, pero no hay un curso con ese nombre en la app. Elegilo de la lista o crealo en Cursos.`; }
+  const hint = $("#al-curso-hint");
+  if (hint && (f._curso || f._horario)) {
+    hint.hidden = false;
+    hint.innerHTML = `En el formulario online eligió: <strong>${esc(titulo(f._curso) || "—")}</strong>${f._horario ? `, horario <strong>${esc(f._horario)}</strong>` : ""}. Es solo de referencia: elegí arriba el curso y horario correctos.`;
   }
   $("#al-online-res").innerHTML = `<p class="online-ok">Listo, completé los datos del formulario. Revisalos antes de guardar.</p>`;
 }
@@ -761,7 +752,7 @@ function formInscripcion(alumnoId = "") {
   if (!db.alumnos.length) return toast("Primero cargá al menos un alumno");
   const alumnosOpts = [...db.alumnos].sort((a, b) => nombreAlumno(a).localeCompare(nombreAlumno(b)))
     .map((a) => `<option value="${a.id}" ${a.id === alumnoId ? "selected" : ""}>${esc(nombreAlumno(a))}</option>`).join("");
-  const cursosOpts = db.cursos.map((c) => `<option value="${c.id}">${esc(c.nombre)}</option>`).join("");
+  const cursosOpts = [...db.cursos].sort((x, y) => cursoLabel(x).localeCompare(cursoLabel(y))).map((c) => `<option value="${c.id}">${esc(cursoLabel(c))}</option>`).join("");
   openModal({
     title: "Inscribir en un curso",
     body: `<div class="form-grid">
@@ -796,7 +787,7 @@ function formPago(pre = {}) {
   const activas = db.inscripciones.filter((i) => i.estado === "activa" || i.id === pre.inscripcionId);
   if (!activas.length) return toast("No hay inscripciones activas");
   const insOpts = activas
-    .map((i) => ({ i, label: `${nombreAlumno(alumnoById(i.alumnoId))} — ${cursoById(i.cursoId)?.nombre || "?"}` }))
+    .map((i) => ({ i, label: `${nombreAlumno(alumnoById(i.alumnoId))} — ${cursoLabel(cursoById(i.cursoId))}` }))
     .sort((a, b) => a.label.localeCompare(b.label))
     .map(({ i, label }) => `<option value="${i.id}" ${i.id === pre.inscripcionId ? "selected" : ""}>${esc(label)}</option>`).join("");
   openModal({
@@ -862,7 +853,7 @@ function fichaAlumno(id) {
           <span>${i.estado === "activa" ? '<span class="badge ok">Activa</span>' : `<span class="badge muted">${esc(i.estado)}</span>`}
           ${i.estado === "activa" ? `<button type="button" class="btn link sm" data-baja="${i.id}">Dar de baja</button><button type="button" class="btn link sm" data-fin="${i.id}">Finalizó</button>` : `<button type="button" class="btn link sm" data-reactivar="${i.id}">Reactivar</button>`}</span>
         </div>
-        <p class="muted">Desde ${fmtDate(i.fechaInicio)} · Cuota ${money(i.cuotaMensual)}${i.horario ? ` · ${esc(i.horario)}` : ""}</p>
+        <p class="muted">Desde ${fmtDate(i.fechaInicio)} · Cuota ${money(i.cuotaMensual)}${c?.horario ? ` · ${esc(c.horario)}` : ""}</p>
         <div class="chips">${cuotas.map((q) => `<span class="badge ${q.estado === "pagada" ? "ok" : q.estado === "vencida" ? "danger" : "warn"}" title="${q.estado}">${periodLabel(q.periodo)}</span>`).join("")}</div>
       </div>`;
     }).join("") : '<p class="muted">No está inscripto en ningún curso.</p>'}
