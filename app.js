@@ -146,11 +146,22 @@ function go(view) {
   currentView = view;
   document.querySelectorAll("#tabs button").forEach((b) => b.classList.toggle("active", b.dataset.view === view));
   render();
+  window.scrollTo(0, 0);
 }
 function render() {
   const views = { panel: viewPanel, alumnos: viewAlumnos, cursos: viewCursos, cuotas: viewCuotas, pagos: viewPagos, ajustes: viewAjustes };
   $("#app").innerHTML = views[currentView]();
+  etiquetarTablas($("#app"));
   bind();
+}
+// En celular las tablas se muestran como tarjetas: cada celda lleva el nombre de su columna.
+function etiquetarTablas(root) {
+  root.querySelectorAll("table").forEach((t) => {
+    const heads = [...t.querySelectorAll("thead th")].map((th) => th.textContent.trim());
+    t.querySelectorAll("tbody tr").forEach((tr) =>
+      [...tr.children].forEach((td, i) => { if (heads[i] && !td.hasAttribute("colspan")) td.dataset.label = heads[i]; })
+    );
+  });
 }
 
 /* ======================= VISTAS ======================= */
@@ -588,7 +599,7 @@ function fichaAlumno(id) {
     ${ins.length ? ins.map((i) => {
       const c = cursoById(i.cursoId);
       const cuotas = cuotasDeInscripcion(i);
-      return `<div class="card" style="padding:14px">
+      return `<div class="card ins-card" style="padding:14px">
         <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
           <strong>${esc(c?.nombre)}</strong>
           <span>${i.estado === "activa" ? '<span class="badge ok">Activa</span>' : `<span class="badge muted">${esc(i.estado)}</span>`}
