@@ -65,6 +65,31 @@ const cursosOptions = (vacio) => (vacio ? `<option value="">${vacio}</option>` :
 // Campo "horario elegido" que aparece solo si el curso elegido tiene horario libre
 const campoHorario = (id, valor = "") => `<div class="field full" id="${id}" hidden><label>Horario elegido por el alumno (opcional)</label>
   <input name="horario" value="${esc(valor)}" placeholder="Ej: Lunes y miércoles de 9 a 15 h"><p class="muted" style="margin:6px 0 0">Este curso no tiene horario fijo. Si todavía no lo eligió, dejalo vacío y completalo después desde su ficha.</p></div>`;
+const MEDIOS_PAGO = ["Efectivo", "Transferencia", "Mercado Pago", "Tarjeta de débito", "Tarjeta de crédito"];
+// Precios de la inscripción: cada alumno puede tener su propia cuota y matrícula (promociones, aumentos)
+const camposPrecio = (p) => `
+  ${field("Cuota mensual acordada *", `<input name="cuotaMensual" id="${p}-cuota" type="number" min="0" inputmode="numeric">`)}
+  ${field("Valor de la inscripción (matrícula)", `<input name="matricula" id="${p}-mat" type="number" min="0" inputmode="numeric">`)}
+  <p class="muted full" style="margin:-4px 0 0">Se completan con el precio actual del curso. Cambialos si este alumno tiene otro precio o una promoción.</p>
+  ${field("¿Pagó la inscripción?", `<select name="pagoMatricula" id="${p}-pagomat"><option value="">No, queda pendiente</option><option value="si">Sí, la pagó ahora</option></select>`)}
+  <div class="field" id="${p}-medio-wrap" hidden><label>Medio de pago</label><select name="medioMatricula">${MEDIOS_PAGO.map((m) => `<option>${m}</option>`).join("")}</select></div>`;
+function bindPrecios(p, cursoSelect) {
+  const pm = document.getElementById(`${p}-pagomat`), mw = document.getElementById(`${p}-medio-wrap`), mat = document.getElementById(`${p}-mat`);
+  const syncPago = () => { const sinMat = !(Number(mat.value) > 0); if (sinMat) pm.value = ""; pm.disabled = sinMat; mw.hidden = pm.value !== "si"; };
+  pm.onchange = syncPago; mat.oninput = syncPago;
+  const syncCurso = () => {
+    const c = cursoById(cursoSelect.value);
+    const cu = document.getElementById(`${p}-cuota`);
+    cu.value = c ? c.cuotaMensual : ""; mat.value = c ? (c.matricula ?? 0) : "";
+    cu.required = !!c;
+    syncPago();
+  };
+  return syncCurso;
+}
+function registrarPagoMatricula(ins, d) {
+  if (d.pagoMatricula === "si" && Number(ins.matricula) > 0)
+    db.pagos.push({ id: uid(), inscripcionId: ins.id, periodo: "matricula", monto: Number(ins.matricula), fecha: ins.fechaInicio || today(), metodo: d.medioMatricula || "Efectivo", nota: "Pagada al inscribirse" });
+}
 function syncHorario(select, wrapId) {
   const w = document.getElementById(wrapId);
   if (!w) return;
@@ -617,18 +642,13 @@ function formAlumno(a = null, despues = null) {
       ${campoHorario("al-hor")}
       <p class="muted full online-hint" id="al-curso-hint" hidden></p>
       ${field("Fecha de inicio", `<input name="fechaInicio" type="date" value="${today()}">`)}
-      ${field("Cuota mensual", `<input name="cuotaMensual" id="al-cuota" type="number" min="0">`)}
-      ${field("Matrícula", `<input name="matricula" id="al-mat" type="number" min="0">`)}
+      ${camposPrecio("al")}
     </div>` : `<p class="muted">Todavía no hay cursos. Creá uno en <strong>Cursos</strong> y después inscribí al alumno desde su ficha.</p>`}` : ""}`,
     onOpen: (form) => {
       const curso = $("#al-curso");
       if (curso) {
-        const sync = () => {
-          const c = cursoById(curso.value);
-          syncHorario(curso, "al-hor");
-          $("#al-cuota").value = c ? c.cuotaMensual : "";
-          $("#al-mat").value = c ? (c.matricula ?? 0) : "";
-        };
+        const precios = bindPrecios("al", curso);
+        const sync = () => { syncHorario(curso, "al-hor"); precios(); };
         curso.onchange = sync;
         sync();
       }
@@ -636,7 +656,7 @@ function formAlumno(a = null, despues = null) {
       if (btn) btn.onclick = () => buscarFormularioOnline(form);
     },
     onSubmit: (d) => {
-      const { cursoId, horario, fechaInicio, cuotaMensual, matricula, ...datos } = d;
+      const { cursoId, horario, fechaInicio, cuotaMensual, matricula, pagoMatricula, medioMatricula, ...datos } = d;
       if (a) { Object.assign(a, datos); save(); render(); toast("Alumno actualizado"); if (despues) setTimeout(despues, 50); return; }
       const dniLimpio = String(datos.dni || "").replace(/\D/g, "");
       if (dniLimpio && db.alumnos.some((x) => String(x.dni || "").replace(/\D/g, "") === dniLimpio)) {
@@ -645,7 +665,9 @@ function formAlumno(a = null, despues = null) {
       const alumno = { id: uid(), fechaAlta: today(), ...datos };
       db.alumnos.push(alumno);
       if (cursoId) {
-        db.inscripciones.push({ id: uid(), estado: "activa", alumnoId: alumno.id, cursoId, fechaInicio: fechaInicio || today(), cuotaMensual: Number(cuotaMensual) || 0, matricula: Number(matricula) || 0, horario: horario || "" });
+        const ins = { id: uid(), estado: "activa", alumnoId: alumno.id, cursoId, fechaInicio: fechaInicio || today(), cuotaMensual: Number(cuotaMensual) || 0, matricula: Number(matricula) || 0, horario: horario || "" };
+        db.inscripciones.push(ins);
+        registrarPagoMatricula(ins, { pagoMatricula, medioMatricula });
       }
       save(); render(); toast(cursoId ? "Alumno creado e inscripto" : "Alumno creado");
     },
@@ -776,6 +798,12 @@ function formCurso(c = null) {
   });
 }
 
+function crearInscripcion(d) {
+  const { pagoMatricula, medioMatricula, ...datos } = d;
+  const ins = { id: uid(), estado: "activa", horario: "", ...datos, cuotaMensual: Number(datos.cuotaMensual) || 0, matricula: Number(datos.matricula) || 0 };
+  db.inscripciones.push(ins);
+  registrarPagoMatricula(ins, d);
+}
 function formInscripcion(alumnoId = "", volverAFicha = false) {
   if (!db.cursos.length) return toast("Primero creá al menos un curso");
   if (!db.alumnos.length) return toast("Primero cargá al menos un alumno");
@@ -789,32 +817,26 @@ function formInscripcion(alumnoId = "", volverAFicha = false) {
       ${field("Curso *", `<select name="cursoId" id="ins-curso" required>${cursosOpts}</select>`, true)}
       ${campoHorario("ins-hor")}
       ${field("Fecha de inicio *", `<input name="fechaInicio" type="date" required value="${today()}">`)}
-      ${field("Cuota mensual acordada", `<input name="cuotaMensual" id="ins-cuota" type="number" min="0" required>`)}
-      ${field("Matrícula", `<input name="matricula" id="ins-mat" type="number" min="0">`)}
-    </div>
-    <p class="muted">Podés modificar la cuota si el alumno tiene un precio especial o beca.</p>`,
+      ${camposPrecio("ins")}
+    </div>`,
     okText: "Inscribir",
     onOpen: () => {
-      const sync = () => {
-        const c = cursoById($("#ins-curso").value);
-        syncHorario($("#ins-curso"), "ins-hor");
-        $("#ins-cuota").value = c?.cuotaMensual ?? 0;
-        $("#ins-mat").value = c?.matricula ?? 0;
-      };
+      const precios = bindPrecios("ins", $("#ins-curso"));
+      const sync = () => { syncHorario($("#ins-curso"), "ins-hor"); precios(); };
       $("#ins-curso").onchange = sync;
       sync();
     },
     onSubmit: (d) => {
       if (db.inscripciones.some((i) => i.alumnoId === d.alumnoId && i.cursoId === d.cursoId && i.estado === "activa")) {
         if (esLibre(cursoById(d.cursoId)) && confirm("Ese alumno ya está inscripto en ese curso. ¿Inscribirlo otra vez, en otro horario?")) {
-          db.inscripciones.push({ id: uid(), estado: "activa", horario: "", ...d });
+          crearInscripcion(d);
           save(); render(); toast("Inscripción registrada");
           if (volverAFicha) setTimeout(() => fichaAlumno(d.alumnoId), 50);
           return;
         }
         toast("Ese alumno ya está inscripto en ese curso"); return false;
       }
-      db.inscripciones.push({ id: uid(), estado: "activa", horario: "", ...d });
+      crearInscripcion(d);
       save(); render(); toast("Inscripción registrada");
       if (volverAFicha) setTimeout(() => fichaAlumno(d.alumnoId), 50);
     },
@@ -832,7 +854,7 @@ function formEditarInscripcion(insId) {
       ${esLibre(c) ? field("Horario elegido por el alumno", `<input name="horario" value="${esc(i.horario)}" placeholder="Ej: Lunes y miércoles de 9 a 15 h">`, true) : field("Horario", `<input value="${esc(c?.horario || "—")}" disabled>`, true)}
       ${field("Fecha de inicio *", `<input name="fechaInicio" type="date" required value="${esc(i.fechaInicio)}">`)}
       ${field("Cuota mensual acordada *", `<input name="cuotaMensual" type="number" min="0" required value="${esc(i.cuotaMensual)}">`)}
-      ${field("Matrícula", `<input name="matricula" type="number" min="0" value="${esc(i.matricula ?? 0)}">`)}
+      ${field("Valor de la inscripción (matrícula)", `<input name="matricula" type="number" min="0" value="${esc(i.matricula ?? 0)}">`)}
     </div>
     ${esLibre(c) ? "" : '<p class="muted">Este curso tiene horario fijo. Para pasarlo a otro horario, dale de baja acá e inscribilo en el curso del otro horario.</p>'}`,
     onSubmit: (d) => {
@@ -914,7 +936,7 @@ function fichaAlumno(id) {
           <button type="button" class="btn link sm" data-edit-ins="${i.id}">Editar</button>
           ${i.estado === "activa" ? `<button type="button" class="btn link sm" data-baja="${i.id}">Dar de baja</button><button type="button" class="btn link sm" data-fin="${i.id}">Finalizó</button>` : `<button type="button" class="btn link sm" data-reactivar="${i.id}">Reactivar</button>`}</span>
         </div>
-        <p class="muted">Desde ${fmtDate(i.fechaInicio)} · Cuota ${money(i.cuotaMensual)}${esLibre(c) && !i.horario ? ' · <span class="badge warn">Horario a definir</span>' : ""}</p>
+        <p class="muted">Desde ${fmtDate(i.fechaInicio)} · Cuota ${money(i.cuotaMensual)}${Number(i.matricula) > 0 ? ` · Inscripción ${money(i.matricula)}` : ""}${esLibre(c) && !i.horario ? ' · <span class="badge warn">Horario a definir</span>' : ""}</p>
         <div class="chips">${cuotas.map((q) => `<span class="badge ${q.estado === "pagada" ? "ok" : q.estado === "vencida" ? "danger" : "warn"}" title="${q.estado}">${periodLabel(q.periodo)}</span>`).join("")}</div>
       </div>`;
     }).join("") : '<p class="muted">No está inscripto en ningún curso.</p>'}
