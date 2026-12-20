@@ -158,20 +158,28 @@ const ipcStore = () => (db.config.ipc ||= { oficial: {}, manual: {}, actualizado
 const ipcDe = (mes) => { const s = ipcStore(); return s.manual[mes] ?? s.oficial[mes]; };
 async function actualizarIPC(forzar = false) {
   const st = ipcStore();
-  if (!forzar && st.actualizado === today()) return;
+  if (!forzar && st.actualizado === today() && Object.keys(st.oficial).length) return;
+  const cargar = (obj) => { for (const [mes, v] of Object.entries(obj)) if (v != null) st.oficial[mes] = Number(v); };
+  let ok = false;
+  // 1) ipc.json: lo actualiza todos los días una tarea automática del repositorio (mismo sitio, sin bloqueos)
   try {
-    const r = await fetch(IPC_URL);
-    const j = await r.json();
-    for (const [fecha, v] of j.data || []) if (v != null) st.oficial[fecha.slice(0, 7)] = Math.round(Number(v) * 100 * 100) / 100;
-    st.actualizado = today(); st.error = "";
-    save();
-    autoAplicarAumentos(); save();
-    if (["panel", "ajustes"].includes(currentView)) render();
-    return true;
-  } catch (e) {
-    st.error = "No se pudo leer el IPC oficial. Podés cargarlo a mano en Ajustes."; save();
-    return false;
+    const r = await fetch(`ipc.json?t=${Date.now()}`, { cache: "no-store" });
+    if (r.ok) { const j = await r.json(); if (j.ipc && Object.keys(j.ipc).length) { cargar(j.ipc); ok = true; } }
+  } catch {}
+  // 2) Respaldo: la API oficial directo
+  if (!ok) {
+    try {
+      const r = await fetch(IPC_URL);
+      const j = await r.json();
+      cargar(Object.fromEntries((j.data || []).filter(([, v]) => v != null).map(([f, v]) => [f.slice(0, 7), Math.round(Number(v) * 10000) / 100])));
+      ok = true;
+    } catch {}
   }
+  if (ok) { st.actualizado = today(); st.error = ""; }
+  else st.error = "No se pudo leer el IPC oficial. Podés cargarlo a mano en Ajustes.";
+  autoAplicarAumentos(); save();
+  if (["panel", "ajustes"].includes(currentView)) render();
+  return ok;
 }
 // Los 3 IPC a sumar para un aumento en el mes `mes`
 function ipcParaAumento(mes) {

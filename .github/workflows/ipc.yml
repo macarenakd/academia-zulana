@@ -1,0 +1,36 @@
+name: Actualizar IPC
+
+# Descarga el IPC mensual del INDEC (vía datos.gob.ar) y lo guarda en ipc.json,
+# que la app lee desde su propio sitio. Corre todos los días.
+on:
+  schedule:
+    - cron: "0 12 * * *" # 9:00 de Argentina
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: [".github/workflows/ipc.yml"]
+
+permissions:
+  contents: write
+
+jobs:
+  ipc:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Descargar IPC
+        run: |
+          URL="https://apis.datos.gob.ar/series/api/series/?ids=145.3_INGNACNAL_DICI_M_15&representation_mode=percent_change&last=48&format=json"
+          curl -sSf --retry 3 "$URL" -o /tmp/ipc_raw.json
+          jq '{fuente: "INDEC (datos.gob.ar)", ipc: (.data | map(select(.[1] != null) | {key: .[0][0:7], value: ((.[1] * 10000 | round) / 100)}) | from_entries)}' /tmp/ipc_raw.json > /tmp/ipc.json
+          test "$(jq '.ipc | length' /tmp/ipc.json)" -gt 0
+          if ! cmp -s /tmp/ipc.json ipc.json; then cp /tmp/ipc.json ipc.json; fi
+          cat ipc.json
+      - name: Guardar cambios
+        run: |
+          if git diff --quiet -- ipc.json && git ls-files --error-unmatch ipc.json >/dev/null 2>&1; then echo "Sin cambios"; exit 0; fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add ipc.json
+          git commit -m "Actualizar IPC"
+          git push
