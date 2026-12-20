@@ -14,6 +14,7 @@ const defaultData = () => ({
 });
 
 let db = load();
+if (!db.config.formClave) { db.config.formClave = [...crypto.getRandomValues(new Uint8Array(12))].map((b) => b.toString(16).padStart(2, "0")).join(""); save(); }
 let currentView = "panel";
 const ui = { alumnosQ: "", pagosMes: "", cuotasFiltro: "todas", cuotasQ: "" };
 
@@ -398,7 +399,73 @@ function viewAjustes() {
         <button class="btn link danger" data-act="reset">Borrar todo</button>
       </div>
     </div>
+  </div>
+  ${cardFormularioOnline()}`;
+}
+
+function cardFormularioOnline() {
+  const cfg = db.config;
+  return `<div class="card">
+    <h2>Formulario online</h2>
+    <p class="muted">Conectá la planilla de respuestas del Google Form. Así, al crear un alumno, tocás <strong>Completar con formulario online</strong> y la app trae sus datos sola.</p>
+    <p>${cfg.formUrl ? '<span class="badge ok">Conectado</span>' : '<span class="badge muted">Sin conectar</span>'}</p>
+    <details class="pasos" ${cfg.formUrl ? "" : "open"}>
+      <summary>Cómo conectarlo (una sola vez, mejor desde la computadora)</summary>
+      <ol>
+        <li>Abrí la <strong>planilla de respuestas</strong> del formulario en Google Sheets.</li>
+        <li>Andá a <strong>Extensiones → Apps Script</strong>. Borrá lo que aparece y pegá el código de abajo (botón <strong>Copiar código</strong>).</li>
+        <li>Tocá <strong>Implementar → Nueva implementación</strong>. En tipo elegí <strong>Aplicación web</strong>. En “Ejecutar como” dejá <strong>Yo</strong> y en “Quién tiene acceso” elegí <strong>Cualquier usuario</strong>. Tocá <strong>Implementar</strong> y autorizá con tu cuenta de Google.</li>
+        <li>Copiá la <strong>URL de la aplicación web</strong> (termina en <code>/exec</code>) y pegala acá abajo.</li>
+      </ol>
+      <p class="muted">El código ya trae tu clave secreta. Sin esa clave, el script no devuelve ningún dato, y solo responde con las filas del nombre buscado.</p>
+      <textarea id="cfg-script" rows="6" readonly>${esc(appsScript(cfg.formClave || ""))}</textarea>
+      <div class="toolbar" style="margin-top:10px"><button class="btn ghost" data-act="copiar-script">Copiar código</button></div>
+    </details>
+    <div class="field" style="margin-top:16px"><label>Clave secreta</label>
+      <input id="cfg-form-clave" autocomplete="off" autocapitalize="off" spellcheck="false" value="${esc(cfg.formClave || "")}">
+      <p class="muted" style="margin:6px 0 0">Para usarlo en otro celular o computadora, poné ahí la misma URL y la misma clave.</p></div>
+    <div class="field" style="margin-top:16px"><label>URL de la aplicación web</label>
+      <input id="cfg-form-url" type="url" placeholder="https://script.google.com/macros/s/…/exec" value="${esc(cfg.formUrl || "")}"></div>
+    <div class="toolbar" style="margin-top:12px">
+      <button class="btn bordo" data-act="guardar-form">Guardar y probar</button>
+      ${cfg.formUrl ? '<button class="btn link danger" data-act="desconectar-form">Desconectar</button>' : ""}
+    </div>
   </div>`;
+}
+function appsScript(clave) {
+  return `// Academia Zulana · conexión con la app (no compartas este código: tiene tu clave)
+const CLAVE = "${clave}";
+
+function doGet(e) {
+  const p = (e && e.parameter) || {};
+  if (p.clave !== CLAVE) return json({ error: "clave" });
+  const libro = SpreadsheetApp.getActiveSpreadsheet();
+  const hoja = libro.getSheets().find((h) => /^respuestas/i.test(h.getName())) || libro.getSheets()[0];
+  const datos = hoja.getDataRange().getDisplayValues();
+  const titulos = datos.shift();
+  if (p.test) return json({ ok: true, filas: datos.length });
+  const colNombre = titulos.findIndex((t) => norm(t).includes("nombre"));
+  const colDni = titulos.findIndex((t) => norm(t).includes("dni"));
+  const q = norm(p.q);
+  const palabras = q.split(" ").filter(Boolean);
+  const soloNumeros = q.replace(/\\D/g, "");
+  if (!palabras.length) return json({ rows: [] });
+  const filas = datos.filter((f) => {
+    const nombre = norm(f[colNombre]);
+    const dni = String(f[colDni] || "").replace(/\\D/g, "");
+    return (soloNumeros.length >= 6 && dni === soloNumeros) || palabras.every((w) => nombre.includes(w));
+  }).reverse().slice(0, 15);
+  return json({ rows: filas.map((f) => Object.fromEntries(titulos.map((t, i) => [t, f[i]]))) });
+}
+
+function norm(s) {
+  return String(s || "").toLowerCase().normalize("NFD").replace(/[\\u0300-\\u036f]/g, "").replace(/[^a-z0-9]+/g, " ").trim();
+}
+
+function json(o) {
+  return ContentService.createTextOutput(JSON.stringify(o)).setMimeType(ContentService.MimeType.JSON);
+}
+`;
 }
 
 /* ======================= ACCIONES ======================= */
@@ -414,6 +481,8 @@ function bind() {
   if (fc) fc.onchange = (e) => { ui.cuotasFiltro = e.target.value; render(); };
   const fp = $("#f-pagos");
   if (fp) fp.onchange = (e) => { ui.pagosMes = e.target.value; render(); };
+  const ck = $("#cfg-form-clave");
+  if (ck) ck.oninput = () => ($("#cfg-script").value = appsScript(ck.value.trim()));
   const rs = $("#restore");
   if (rs) rs.onchange = restoreBackup;
 }
@@ -453,35 +522,219 @@ const actions = {
     db.config.diaVencimiento = d;
     save(); render(); toast("Ajustes guardados");
   },
+  "copiar-script": async () => {
+    const t = $("#cfg-script");
+    try { await navigator.clipboard.writeText(t.value); } catch { t.select(); document.execCommand("copy"); }
+    toast("Código copiado");
+  },
+  "guardar-form": async () => {
+    const url = $("#cfg-form-url").value.trim();
+    const clave = $("#cfg-form-clave").value.trim();
+    if (clave.length < 8) return toast("La clave tiene que tener al menos 8 caracteres");
+    db.config.formClave = clave;
+    if (!/^https:\/\/script\.google(usercontent)?\.com\//.test(url)) return toast("Pegá la URL que te dio Apps Script (empieza con https://script.google.com)");
+    db.config.formUrl = url; save();
+    toast("Probando conexión…");
+    try {
+      const r = await fetch(`${url}?clave=${encodeURIComponent(db.config.formClave)}&test=1`);
+      const d = await r.json();
+      if (d.error) throw new Error(d.error === "clave" ? "La clave no coincide: volvé a copiar el código y a implementarlo." : d.error);
+      render(); toast(`Conectado: ${d.filas} respuestas en la planilla`);
+    } catch (e) {
+      render(); toast(e.message && e.message.includes("clave") ? e.message : "No pude conectar. Revisá la URL y que el acceso sea “Cualquier usuario”.");
+    }
+  },
+  "desconectar-form": () => {
+    if (!confirm("¿Desconectar la planilla del formulario?")) return;
+    db.config.formUrl = ""; save(); render(); toast("Formulario desconectado");
+  },
   backup: () => download(`zulana-backup-${today()}.json`, JSON.stringify(db, null, 2), "application/json"),
   demo: () => {
     if (db.alumnos.length && !confirm("Esto reemplaza los datos actuales por datos de ejemplo. ¿Continuar?")) return;
-    db = demoData(); save(); go("panel"); toast("Datos de ejemplo cargados");
+    const keep = { formUrl: db.config.formUrl, formClave: db.config.formClave };
+    db = demoData(); Object.assign(db.config, keep); save(); go("panel"); toast("Datos de ejemplo cargados");
   },
   reset: () => {
     if (!confirm("¿Borrar TODOS los datos? Esta acción no se puede deshacer.")) return;
-    db = defaultData(); save(); go("panel"); toast("Datos borrados");
+    const keep = { formUrl: db.config.formUrl, formClave: db.config.formClave };
+    db = defaultData(); Object.assign(db.config, keep); save(); go("panel"); toast("Datos borrados");
   },
 };
 
 /* ---------------- Formularios ---------------- */
+const COMO_CONOCIO = ["Recomendación", "Redes sociales", "Soy de la zona"];
+
 function formAlumno(a = null) {
+  const nuevo = !a;
+  const opt = (v, sel) => `<option ${norm(v) === norm(sel) ? "selected" : ""}>${esc(v)}</option>`;
+  const cursosOpts = `<option value="">— Inscribir más tarde —</option>` + db.cursos.map((c) => `<option value="${c.id}">${esc(c.nombre)}</option>`).join("");
   openModal({
-    title: a ? "Editar alumno" : "Nuevo alumno",
+    title: nuevo ? "Nuevo alumno" : "Editar alumno",
     body: `<div class="form-grid">
-      ${field("Nombre *", `<input name="nombre" required value="${esc(a?.nombre)}">`)}
-      ${field("Apellido *", `<input name="apellido" required value="${esc(a?.apellido)}">`)}
-      ${field("DNI", `<input name="dni" value="${esc(a?.dni)}">`)}
-      ${field("Teléfono / WhatsApp", `<input name="telefono" value="${esc(a?.telefono)}">`)}
-      ${field("Email", `<input name="email" type="email" value="${esc(a?.email)}">`, true)}
+      ${field("Nombre *", `<input name="nombre" id="al-nombre" required value="${esc(a?.nombre)}" autocomplete="off">`)}
+      ${field("Apellido *", `<input name="apellido" id="al-apellido" required value="${esc(a?.apellido)}" autocomplete="off">`)}
+      ${nuevo ? `<div class="field full">
+        <button type="button" class="btn ghost online-btn" id="al-online">Completar con formulario online</button>
+        <div id="al-online-res" class="online-res"></div>
+      </div>` : ""}
+      ${field("DNI", `<input name="dni" inputmode="numeric" value="${esc(a?.dni)}">`)}
+      ${field("Fecha de nacimiento", `<input name="fechaNacimiento" type="date" value="${esc(a?.fechaNacimiento)}">`)}
+      ${field("Nacionalidad", `<input name="nacionalidad" value="${esc(a?.nacionalidad)}">`)}
+      ${field("Mail", `<input name="email" type="email" value="${esc(a?.email)}">`)}
+      ${field("Domicilio", `<input name="domicilio" value="${esc(a?.domicilio)}">`)}
+      ${field("Localidad", `<input name="localidad" value="${esc(a?.localidad)}">`)}
+      ${field("Celular personal", `<input name="telefono" type="tel" value="${esc(a?.telefono)}">`)}
+      ${field("Celular de madre, padre o tutor (menores)", `<input name="telTutor" type="tel" value="${esc(a?.telTutor)}">`)}
+      ${field("Celular para urgencias", `<input name="telUrgencias" type="tel" value="${esc(a?.telUrgencias)}">`)}
+      ${field("¿Cómo nos conoció?", `<select name="comoConocio"><option value=""></option>${COMO_CONOCIO.map((v) => opt(v, a?.comoConocio)).join("")}${a?.comoConocio && !COMO_CONOCIO.some((v) => norm(v) === norm(a.comoConocio)) ? `<option selected>${esc(a.comoConocio)}</option>` : ""}</select>`)}
+      ${field("Enfermedad que necesitemos saber", `<input name="enfermedad" value="${esc(a?.enfermedad)}">`, true)}
+      ${field("Medicación de importancia", `<input name="medicacion" value="${esc(a?.medicacion)}">`, true)}
       ${field("Notas", `<textarea name="notas" rows="2">${esc(a?.notas)}</textarea>`, true)}
-    </div>`,
+    </div>
+    ${nuevo ? `<h3 class="form-sub">Inscripción</h3>
+    ${db.cursos.length ? `<div class="form-grid">
+      ${field("Curso", `<select name="cursoId" id="al-curso">${cursosOpts}</select>`, true)}
+      <p class="muted full" id="al-curso-hint" hidden></p>
+      ${field("Horario elegido", `<input name="horario" id="al-horario" placeholder="Ej: Martes 14.30 h o A coordinar">`)}
+      ${field("Fecha de inicio", `<input name="fechaInicio" type="date" value="${today()}">`)}
+      ${field("Cuota mensual", `<input name="cuotaMensual" id="al-cuota" type="number" min="0">`)}
+      ${field("Matrícula", `<input name="matricula" id="al-mat" type="number" min="0">`)}
+    </div>` : `<p class="muted">Todavía no hay cursos. Creá uno en <strong>Cursos</strong> y después inscribí al alumno desde su ficha.</p>`}` : ""}`,
+    onOpen: (form) => {
+      const curso = $("#al-curso");
+      if (curso) {
+        const sync = () => {
+          const c = cursoById(curso.value);
+          $("#al-cuota").value = c ? c.cuotaMensual : "";
+          $("#al-mat").value = c ? (c.matricula ?? 0) : "";
+          if (c && !$("#al-horario").value && c.horario) $("#al-horario").placeholder = c.horario;
+        };
+        curso.onchange = sync;
+        sync();
+      }
+      const btn = $("#al-online");
+      if (btn) btn.onclick = () => buscarFormularioOnline(form);
+    },
     onSubmit: (d) => {
-      if (a) Object.assign(a, d);
-      else db.alumnos.push({ id: uid(), fechaAlta: today(), ...d });
-      save(); render(); toast(a ? "Alumno actualizado" : "Alumno creado");
+      const { cursoId, horario, fechaInicio, cuotaMensual, matricula, ...datos } = d;
+      if (a) { Object.assign(a, datos); save(); render(); toast("Alumno actualizado"); return; }
+      const dniLimpio = String(datos.dni || "").replace(/\D/g, "");
+      if (dniLimpio && db.alumnos.some((x) => String(x.dni || "").replace(/\D/g, "") === dniLimpio)) {
+        if (!confirm("Ya hay un alumno con ese DNI. ¿Crear igual?")) return false;
+      }
+      const alumno = { id: uid(), fechaAlta: today(), ...datos };
+      db.alumnos.push(alumno);
+      if (cursoId) {
+        db.inscripciones.push({ id: uid(), estado: "activa", alumnoId: alumno.id, cursoId, fechaInicio: fechaInicio || today(), cuotaMensual: Number(cuotaMensual) || 0, matricula: Number(matricula) || 0, horario });
+      }
+      save(); render(); toast(cursoId ? "Alumno creado e inscripto" : "Alumno creado");
     },
   });
+}
+
+/* ---------------- Formulario online (Google Sheets) ---------------- */
+const norm = (s) => String(s ?? "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9]+/g, " ").trim();
+
+// Qué columna de la planilla va a qué campo de la app (se revisa en este orden).
+const COLUMNAS_FORM = [
+  ["marca temporal", "_fecha"],
+  ["menor", "telTutor"], ["tutor", "telTutor"],
+  ["urgencia", "telUrgencias"],
+  ["celular personal", "telefono"], ["telefono", "telefono"],
+  ["nombre y apellido", "_nombreCompleto"],
+  ["dni", "dni"],
+  ["nacimiento", "fechaNacimiento"],
+  ["nacionalidad", "nacionalidad"],
+  ["mail", "email"], ["correo", "email"],
+  ["domicilio", "domicilio"],
+  ["localidad", "localidad"],
+  ["medicacion", "medicacion"],
+  ["enfermedad", "enfermedad"],
+  ["conociste", "comoConocio"], ["conocio", "comoConocio"],
+  ["horario", "_horario"],
+  ["curso", "_curso"],
+];
+function mapearFila(fila) {
+  const out = {};
+  for (const [col, val] of Object.entries(fila)) {
+    const h = norm(col);
+    const regla = COLUMNAS_FORM.find(([k]) => h.includes(k));
+    if (regla && !out[regla[1]]) out[regla[1]] = String(val ?? "").trim();
+  }
+  return out;
+}
+function fechaISO(s) {
+  const t = String(s || "").trim();
+  let m = t.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/);
+  if (m) return `${m[1]}-${m[2].padStart(2, "0")}-${m[3].padStart(2, "0")}`;
+  m = t.match(/^(\d{1,2})[/.-](\d{1,2})[/.-](\d{2,4})/);
+  if (m) return `${m[3].length === 2 ? "20" + m[3] : m[3]}-${m[2].padStart(2, "0")}-${m[1].padStart(2, "0")}`;
+  return "";
+}
+const titulo = (s) => String(s || "").toLowerCase().replace(/(^|\s)\S/g, (c) => c.toUpperCase());
+function cursoParecido(texto) {
+  const t = norm(texto);
+  if (!t) return null;
+  return db.cursos.find((c) => norm(c.nombre) === t) || db.cursos.find((c) => t.includes(norm(c.nombre)) || norm(c.nombre).includes(t)) || null;
+}
+
+async function buscarFormularioOnline(form) {
+  const res = $("#al-online-res");
+  const cfg = db.config;
+  if (!cfg.formUrl || !cfg.formClave) {
+    res.innerHTML = `<p class="muted">Primero conectá la planilla del formulario en <strong>Ajustes → Formulario online</strong>.</p>`;
+    return;
+  }
+  const q = `${form.nombre.value} ${form.apellido.value}`.trim() || form.dni.value.trim();
+  if (!q) { res.innerHTML = `<p class="muted">Escribí el nombre y apellido (o el DNI) y tocá de nuevo.</p>`; return; }
+  res.innerHTML = `<p class="muted">Buscando en el formulario…</p>`;
+  try {
+    const r = await fetch(`${cfg.formUrl}?clave=${encodeURIComponent(cfg.formClave)}&q=${encodeURIComponent(q)}`);
+    const data = await r.json();
+    if (data.error) throw new Error(data.error === "clave" ? "La clave no coincide con la del script." : data.error);
+    const filas = (data.rows || []).map(mapearFila);
+    if (!filas.length) { res.innerHTML = `<p class="muted">No encontré a nadie con “${esc(q)}” en el formulario. Revisá cómo está escrito o completá los datos a mano.</p>`; return; }
+    if (filas.length === 1) { completarDesdeFormulario(form, filas[0]); return; }
+    res.innerHTML = `<p class="muted">Encontré ${filas.length} inscripciones. Elegí cuál:</p>` +
+      filas.map((f, k) => `<button type="button" class="btn ghost online-opt" data-k="${k}"><strong>${esc(titulo(f._nombreCompleto))}</strong><span>${esc(f.dni ? "DNI " + f.dni : "")}${f._curso ? " · " + esc(titulo(f._curso)) : ""}${f._fecha ? " · " + esc(f._fecha.split(" ")[0]) : ""}</span></button>`).join("");
+    res.querySelectorAll(".online-opt").forEach((b) => (b.onclick = () => completarDesdeFormulario(form, filas[b.dataset.k])));
+  } catch (e) {
+    res.innerHTML = `<p class="muted">No pude conectarme con el formulario. ${esc(e.message || "")} Revisá la conexión en Ajustes.</p>`;
+  }
+}
+
+function completarDesdeFormulario(form, f) {
+  const set = (name, v) => { if (form[name] && v) form[name].value = v; };
+  if (f._nombreCompleto) {
+    const partes = titulo(f._nombreCompleto).split(/\s+/).filter(Boolean);
+    if (partes.length > 1) { set("apellido", partes.pop()); set("nombre", partes.join(" ")); }
+    else set("nombre", partes[0]);
+  }
+  set("dni", String(f.dni || "").replace(/\D/g, ""));
+  set("fechaNacimiento", fechaISO(f.fechaNacimiento));
+  set("nacionalidad", titulo(f.nacionalidad));
+  set("email", String(f.email || "").toLowerCase());
+  set("domicilio", f.domicilio);
+  set("localidad", titulo(f.localidad));
+  set("telefono", f.telefono);
+  set("telTutor", f.telTutor);
+  set("telUrgencias", f.telUrgencias);
+  set("enfermedad", f.enfermedad);
+  set("medicacion", f.medicacion);
+  if (f.comoConocio) {
+    const sel = form.comoConocio;
+    const op = [...sel.options].find((o) => norm(o.value) === norm(f.comoConocio));
+    if (op) sel.value = op.value;
+    else { sel.add(new Option(titulo(f.comoConocio), titulo(f.comoConocio), true, true)); }
+  }
+  set("horario", f._horario);
+  if (form.cursoId) {
+    const c = cursoParecido(f._curso);
+    const hint = $("#al-curso-hint");
+    if (c) { form.cursoId.value = c.id; form.cursoId.dispatchEvent(new Event("change")); hint.hidden = true; }
+    else if (f._curso) { hint.hidden = false; hint.innerHTML = `En el formulario eligió <strong>${esc(titulo(f._curso))}</strong>, pero no hay un curso con ese nombre en la app. Elegilo de la lista o crealo en Cursos.`; }
+  }
+  $("#al-online-res").innerHTML = `<p class="online-ok">Listo, completé los datos del formulario. Revisalos antes de guardar.</p>`;
 }
 
 function formCurso(c = null) {
@@ -594,7 +847,11 @@ function fichaAlumno(id) {
   const a = alumnoById(id);
   const ins = db.inscripciones.filter((i) => i.alumnoId === id);
   const body = `
-    <p><strong>DNI:</strong> ${esc(a.dni) || "—"} · <strong>Tel:</strong> ${esc(a.telefono) || "—"} · <strong>Email:</strong> ${esc(a.email) || "—"}</p>
+    <dl class="datos">${[
+      ["DNI", a.dni], ["Nacimiento", fmtDate(a.fechaNacimiento)], ["Nacionalidad", a.nacionalidad], ["Mail", a.email],
+      ["Domicilio", [a.domicilio, a.localidad].filter(Boolean).join(", ")], ["Celular", a.telefono], ["Tutor", a.telTutor],
+      ["Urgencias", a.telUrgencias], ["Enfermedad", a.enfermedad], ["Medicación", a.medicacion], ["Nos conoció por", a.comoConocio],
+    ].filter(([, v]) => v).map(([k, v]) => `<div><dt>${k}</dt><dd>${esc(v)}</dd></div>`).join("")}</dl>
     ${a.notas ? `<p class="muted">${esc(a.notas)}</p>` : ""}
     ${ins.length ? ins.map((i) => {
       const c = cursoById(i.cursoId);
@@ -605,7 +862,7 @@ function fichaAlumno(id) {
           <span>${i.estado === "activa" ? '<span class="badge ok">Activa</span>' : `<span class="badge muted">${esc(i.estado)}</span>`}
           ${i.estado === "activa" ? `<button type="button" class="btn link sm" data-baja="${i.id}">Dar de baja</button><button type="button" class="btn link sm" data-fin="${i.id}">Finalizó</button>` : `<button type="button" class="btn link sm" data-reactivar="${i.id}">Reactivar</button>`}</span>
         </div>
-        <p class="muted">Desde ${fmtDate(i.fechaInicio)} · Cuota ${money(i.cuotaMensual)}</p>
+        <p class="muted">Desde ${fmtDate(i.fechaInicio)} · Cuota ${money(i.cuotaMensual)}${i.horario ? ` · ${esc(i.horario)}` : ""}</p>
         <div class="chips">${cuotas.map((q) => `<span class="badge ${q.estado === "pagada" ? "ok" : q.estado === "vencida" ? "danger" : "warn"}" title="${q.estado}">${periodLabel(q.periodo)}</span>`).join("")}</div>
       </div>`;
     }).join("") : '<p class="muted">No está inscripto en ningún curso.</p>'}
