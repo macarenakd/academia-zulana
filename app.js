@@ -14,8 +14,6 @@ const defaultData = () => ({
 });
 
 let db = load();
-// Inscripciones cargadas antes de los aumentos automáticos: su cuota ya está al día, aumentan desde ahora
-db.inscripciones.forEach((i) => { if (!i.creada) i.creada = today(); });
 if (!db.config.formClave) { db.config.formClave = [...crypto.getRandomValues(new Uint8Array(12))].map((b) => b.toString(16).padStart(2, "0")).join(""); save(); }
 let currentView = "panel";
 const ui = { alumnosQ: "", pagosMes: "", cuotasFiltro: "todas", cuotasQ: "" };
@@ -1281,5 +1279,7 @@ function demoData() {
   return d;
 }
 
+// Inscripciones cargadas antes de los aumentos automáticos: su cuota ya está al día, aumentan desde ahora
+db.inscripciones.forEach((i) => { if (!i.creada) i.creada = today(); });
 render();
 actualizarIPC();
