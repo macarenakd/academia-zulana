@@ -1,0 +1,46 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Zulana</title>
+  <link rel="icon" id="favicon">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link href="https://fonts.googleapis.com/css2?family=Jost:wght@300;400;500;600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <aside class="sidebar">
+    <a class="logo" href="#" data-home>
+      <img id="logo" alt="Zulana">
+    </a>
+    <nav class="tabs" id="tabs">
+      <button data-view="panel" class="active">Panel</button>
+      <button data-view="alumnos">Alumnos</button>
+      <button data-view="cursos">Cursos</button>
+      <button data-view="cuotas">Cuotas</button>
+      <button data-view="pagos">Pagos</button>
+      <button data-view="ajustes">Ajustes</button>
+    </nav>
+  </aside>
+
+  <main id="app"></main>
+
+  <dialog id="modal">
+    <form method="dialog" id="modal-form">
+      <h2 id="modal-title"></h2>
+      <div id="modal-body"></div>
+      <div class="modal-actions">
+        <button type="button" class="btn ghost" id="modal-cancel">Cancelar</button>
+        <button type="submit" class="btn bordo" id="modal-ok">Guardar</button>
+      </div>
+    </form>
+  </dialog>
+
+  <div id="receipt" class="receipt"></div>
+  <div id="toast" class="toast"></div>
+
+  <script src="logos.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
