@@ -90,7 +90,7 @@ function bindPrecios(p, cursoSelect) {
 }
 function registrarPagoMatricula(ins, d) {
   if (d.pagoMatricula === "si" && Number(ins.matricula) > 0)
-    db.pagos.push({ id: uid(), inscripcionId: ins.id, periodo: "matricula", monto: Number(ins.matricula), fecha: ins.fechaInicio || today(), metodo: d.medioMatricula || "Efectivo", nota: "Pagada al inscribirse" });
+    db.pagos.push({ id: uid(), inscripcionId: ins.id, periodo: "matricula", monto: Number(ins.matricula), fecha: ins.fechaInscripcion || today(), metodo: d.medioMatricula || "Efectivo", nota: "Pagada al inscribirse" });
 }
 function syncHorario(select, wrapId) {
   const w = document.getElementById(wrapId);
@@ -122,7 +122,7 @@ function cuotasDeInscripcion(ins) {
 
   if (Number(ins.matricula) > 0) {
     const pg = pagado("matricula");
-    out.push({ ins, curso, periodo: "matricula", monto: Number(ins.matricula), pagado: pg, vence: ins.fechaInicio });
+    out.push({ ins, curso, periodo: "matricula", monto: Number(ins.matricula), pagado: pg, vence: ins.fechaInscripcion || ins.fechaInicio });
   }
 
   const inicio = ins.fechaInicio.slice(0, 7);
@@ -830,7 +830,9 @@ function formAlumno(a = null, despues = null) {
       ${field("Curso", `<select name="cursoId" id="al-curso">${cursosOpts}</select>`, true)}
       ${campoHorario("al-hor")}
       <p class="muted full online-hint" id="al-curso-hint" hidden></p>
-      ${field("Fecha de inicio", `<input name="fechaInicio" type="date" value="${today()}">`)}
+      ${field("Fecha de inscripción", `<input name="fechaInscripcion" type="date" value="${today()}">`)}
+      ${field("Fecha de comienzo del curso", `<input name="fechaInicio" type="date" value="${today()}">`)}
+      <p class="muted full" style="margin:-4px 0 0">Las cuotas corren desde el mes de comienzo, y los aumentos por IPC se cuentan desde ese mes.</p>
       ${camposPrecio("al")}
     </div>` : `<p class="muted">Todavía no hay cursos. Creá uno en <strong>Cursos</strong> y después inscribí al alumno desde su ficha.</p>`}` : ""}`,
     onOpen: (form) => {
@@ -845,7 +847,7 @@ function formAlumno(a = null, despues = null) {
       if (btn) btn.onclick = () => buscarFormularioOnline(form);
     },
     onSubmit: (d) => {
-      const { cursoId, horario, fechaInicio, cuotaMensual, matricula, pagoMatricula, medioMatricula, ...datos } = d;
+      const { cursoId, horario, fechaInicio, fechaInscripcion, cuotaMensual, matricula, pagoMatricula, medioMatricula, ...datos } = d;
       if (a) { Object.assign(a, datos); save(); render(); toast("Alumno actualizado"); if (despues) setTimeout(despues, 50); return; }
       const dniLimpio = String(datos.dni || "").replace(/\D/g, "");
       if (dniLimpio && db.alumnos.some((x) => String(x.dni || "").replace(/\D/g, "") === dniLimpio)) {
@@ -854,7 +856,7 @@ function formAlumno(a = null, despues = null) {
       const alumno = { id: uid(), fechaAlta: today(), ...datos };
       db.alumnos.push(alumno);
       if (cursoId) {
-        const ins = { id: uid(), creada: today(), estado: "activa", alumnoId: alumno.id, cursoId, fechaInicio: fechaInicio || today(), cuotaMensual: Number(cuotaMensual) || 0, matricula: Number(matricula) || 0, horario: horario || "" };
+        const ins = { id: uid(), creada: today(), estado: "activa", alumnoId: alumno.id, cursoId, fechaInscripcion: fechaInscripcion || today(), fechaInicio: fechaInicio || today(), cuotaMensual: Number(cuotaMensual) || 0, matricula: Number(matricula) || 0, horario: horario || "" };
         db.inscripciones.push(ins);
         registrarPagoMatricula(ins, { pagoMatricula, medioMatricula });
       }
@@ -1005,7 +1007,8 @@ function formInscripcion(alumnoId = "", volverAFicha = false) {
       ${field("Alumno *", `<select name="alumnoId" required>${alumnosOpts}</select>`, true)}
       ${field("Curso *", `<select name="cursoId" id="ins-curso" required>${cursosOpts}</select>`, true)}
       ${campoHorario("ins-hor")}
-      ${field("Fecha de inicio *", `<input name="fechaInicio" type="date" required value="${today()}">`)}
+      ${field("Fecha de inscripción *", `<input name="fechaInscripcion" type="date" required value="${today()}">`)}
+      ${field("Fecha de comienzo del curso *", `<input name="fechaInicio" type="date" required value="${today()}">`)}
       ${camposPrecio("ins")}
     </div>`,
     okText: "Inscribir",
@@ -1032,6 +1035,28 @@ function formInscripcion(alumnoId = "", volverAFicha = false) {
   });
 }
 
+// Al cambiar el mes de comienzo, los aumentos se vuelven a calcular desde el nuevo mes
+function reiniciarAumentos(i) {
+  const ap = [...(i.aumentos || [])].filter((x) => x.estado === "aplicado").sort((x, y) => cmpPeriod(x.desde, y.desde));
+  if (ap.length) i.cuotaMensual = Number(ap[0].anterior);
+  i.aumentos = [];
+  i.avisos = {};
+}
+function formFechaComienzo(insId) {
+  const i = inscById(insId);
+  openModal({
+    title: "Fecha de comienzo del curso",
+    body: `<p><strong>${esc(insLabel(i))}</strong> · ${esc(nombreAlumno(alumnoById(i.alumnoId)))}</p>
+      ${field("Fecha de comienzo *", `<input name="fechaInicio" type="date" required value="${esc(i.fechaInicio)}">`)}
+      <p class="muted">Las cuotas corren desde este mes. El primer aumento por IPC es 3 meses después: si comienza en marzo, aumenta en junio.</p>`,
+    onSubmit: (d) => {
+      if (d.fechaInicio.slice(0, 7) !== i.fechaInicio.slice(0, 7)) reiniciarAumentos(i);
+      i.fechaInicio = d.fechaInicio;
+      save(); render(); toast("Fecha de comienzo actualizada");
+      setTimeout(() => fichaAlumno(i.alumnoId), 50);
+    },
+  });
+}
 function formEditarInscripcion(insId) {
   const i = inscById(insId);
   const c = cursoById(i.cursoId);
@@ -1041,7 +1066,8 @@ function formEditarInscripcion(insId) {
     body: `<p><strong>${esc(c?.nombre)}</strong> · ${esc(nombreAlumno(alumnoById(alumnoId)))}</p>
     <div class="form-grid">
       ${esLibre(c) ? field("Horario elegido por el alumno", `<input name="horario" value="${esc(i.horario)}" placeholder="Ej: Lunes y miércoles de 9 a 15 h">`, true) : field("Horario", `<input value="${esc(c?.horario || "—")}" disabled>`, true)}
-      ${field("Fecha de inicio *", `<input name="fechaInicio" type="date" required value="${esc(i.fechaInicio)}">`)}
+      ${field("Fecha de inscripción", `<input name="fechaInscripcion" type="date" value="${esc(i.fechaInscripcion || "")}">`)}
+      ${field("Fecha de comienzo del curso *", `<input name="fechaInicio" type="date" required value="${esc(i.fechaInicio)}">`)}
       ${field("Cuota mensual acordada *", `<input name="cuotaMensual" type="number" min="0" required value="${esc(i.cuotaMensual)}">`)}
       ${field("Valor de la inscripción (matrícula)", `<input name="matricula" type="number" min="0" value="${esc(i.matricula ?? 0)}">`)}
     </div>
@@ -1050,6 +1076,7 @@ function formEditarInscripcion(insId) {
       const nueva = Number(d.cuotaMensual) || 0;
       const ult = [...(i.aumentos || [])].filter((x) => x.estado === "aplicado").sort((x, y) => cmpPeriod(y.desde, x.desde))[0];
       if (ult && nueva !== Number(i.cuotaMensual)) ult.monto = nueva; // corrige el valor vigente
+      if (d.fechaInicio && d.fechaInicio.slice(0, 7) !== i.fechaInicio.slice(0, 7)) reiniciarAumentos(i);
       Object.assign(i, d, { cuotaMensual: nueva, matricula: Number(d.matricula) || 0 });
       save(); render(); toast("Inscripción actualizada");
       setTimeout(() => fichaAlumno(alumnoId), 50);
@@ -1125,10 +1152,11 @@ function fichaAlumno(id) {
         <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
           <strong>${esc(insLabel(i))}</strong>
           <span>${i.estado === "activa" ? '<span class="badge ok">Activa</span>' : `<span class="badge muted">${esc(i.estado)}</span>`}
+          <button type="button" class="btn link sm" data-fecha-ins="${i.id}">Fecha de comienzo</button>
           <button type="button" class="btn link sm" data-edit-ins="${i.id}">Editar</button>
           ${i.estado === "activa" ? `<button type="button" class="btn link sm" data-baja="${i.id}">Dar de baja</button><button type="button" class="btn link sm" data-fin="${i.id}">Finalizó</button>` : `<button type="button" class="btn link sm" data-reactivar="${i.id}">Reactivar</button>`}</span>
         </div>
-        <p class="muted">Desde ${fmtDate(i.fechaInicio)} · Cuota ${money(i.cuotaMensual)}${Number(i.matricula) > 0 ? ` · Inscripción ${money(i.matricula)}` : ""}${esLibre(c) && !i.horario ? ' · <span class="badge warn">Horario a definir</span>' : ""}</p>
+        <p class="muted">${cmpPeriod(i.fechaInicio.slice(0, 7), thisPeriod()) > 0 ? `<span class="badge bordo">Comienza el ${fmtDate(i.fechaInicio)}</span>` : `Comenzó el ${fmtDate(i.fechaInicio)}`}${i.fechaInscripcion ? ` · Inscripto el ${fmtDate(i.fechaInscripcion)}` : ""} · Cuota ${money(i.cuotaMensual)}${Number(i.matricula) > 0 ? ` · Inscripción ${money(i.matricula)}` : ""}${esLibre(c) && !i.horario ? ' · <span class="badge warn">Horario a definir</span>' : ""}</p>
         ${(i.aumentos || []).filter((x) => x.estado === "aplicado").length ? `<p class="muted">Aumentos: ${(i.aumentos || []).filter((x) => x.estado === "aplicado").sort((x, y) => cmpPeriod(x.desde, y.desde)).map((x) => `${periodLabel(x.desde)} +${pctFmt(x.pct)} → ${money(x.monto)}`).join(" · ")}</p>` : ""}
         <div class="chips">${cuotas.map((q) => `<span class="badge ${q.estado === "pagada" ? "ok" : q.estado === "vencida" ? "danger" : "warn"}" title="${q.estado}">${periodLabel(q.periodo)}</span>`).join("")}</div>
       </div>`;
@@ -1154,6 +1182,7 @@ function fichaAlumno(id) {
       };
       form.querySelectorAll("[data-baja]").forEach((b) => (b.onclick = () => confirm("¿Dar de baja esta inscripción? Dejan de generarse cuotas.") && setEstado(b.dataset.baja, "baja")));
       form.querySelectorAll("[data-fin]").forEach((b) => (b.onclick = () => setEstado(b.dataset.fin, "finalizada")));
+      form.querySelectorAll("[data-fecha-ins]").forEach((b) => (b.onclick = () => { $("#modal").close(); formFechaComienzo(b.dataset.fechaIns); }));
       form.querySelectorAll("[data-edit-ins]").forEach((b) => (b.onclick = () => { $("#modal").close(); formEditarInscripcion(b.dataset.editIns); }));
       form.querySelector("[data-editar-alumno]").onclick = () => { $("#modal").close(); formAlumno(a, () => fichaAlumno(id)); };
       form.querySelector("[data-inscribir-otro]").onclick = () => { $("#modal").close(); formInscripcion(id, true); };
@@ -1240,7 +1269,7 @@ function demoData() {
   d.alumnos.forEach((a, k) => {
     const c = cursos[asign[k]];
     const inicio = addMonths(thisPeriod(), -((k % 3) + 1));
-    const ins = { id: uid(), creada: `${inicio}-03`, alumnoId: a.id, cursoId: c.id, fechaInicio: `${inicio}-03`, cuotaMensual: c.cuotaMensual, matricula: c.matricula, estado: "activa" };
+    const ins = { id: uid(), creada: `${inicio}-03`, fechaInscripcion: `${inicio}-03`, alumnoId: a.id, cursoId: c.id, fechaInicio: `${inicio}-03`, cuotaMensual: c.cuotaMensual, matricula: c.matricula, estado: "activa" };
     d.inscripciones.push(ins);
     if (c.matricula > 0) d.pagos.push({ id: uid(), inscripcionId: ins.id, periodo: "matricula", monto: c.matricula, fecha: `${inicio}-03`, metodo: metodos[k % 3], nota: "" });
     // pagan todas menos algunas para tener deudas
