@@ -1166,35 +1166,58 @@ function formPago(pre = {}) {
 function fichaAlumno(id) {
   const a = alumnoById(id);
   const ins = db.inscripciones.filter((i) => i.alumnoId === id);
+  const dato = (k, v, full = false) => `<div${full ? ' class="full"' : ""}><dt>${k}</dt><dd>${v ? esc(v) : '<span class="muted">—</span>'}</dd></div>`;
   const body = `
-    <dl class="datos">${[
-      ["DNI", a.dni], ["Nacimiento", fmtDate(a.fechaNacimiento)], ["Nacionalidad", a.nacionalidad], ["Mail", a.email],
-      ["Domicilio", [a.domicilio, a.localidad].filter(Boolean).join(", ")], ["Celular", a.telefono], ["Tutor", a.telTutor],
-      ["Urgencias", a.telUrgencias], ["Enfermedad", a.enfermedad], ["Medicación", a.medicacion], ["Nos conoció por", a.comoConocio],
-    ].filter(([, v]) => v).map(([k, v]) => `<div><dt>${k}</dt><dd>${esc(v)}</dd></div>`).join("")}</dl>
-    ${a.notas ? `<p class="muted">${esc(a.notas)}</p>` : ""}
+    <h3 class="form-sub" style="margin-top:0">Datos personales</h3>
+    <dl class="datos">
+      ${dato("Nombre", a.nombre)}${dato("Apellido", a.apellido)}
+      ${dato("DNI", a.dni)}${dato("Fecha de nacimiento", fmtDate(a.fechaNacimiento))}
+      ${dato("Nacionalidad", a.nacionalidad)}${dato("Mail", a.email)}
+      ${dato("Domicilio", a.domicilio)}${dato("Localidad", a.localidad)}
+      ${dato("Celular personal", a.telefono)}${dato("Celular de madre, padre o tutor", a.telTutor)}
+      ${dato("Celular para urgencias", a.telUrgencias)}${dato("¿Cómo nos conoció?", a.comoConocio)}
+      ${dato("Enfermedad que necesitemos saber", a.enfermedad, true)}
+      ${dato("Medicación de importancia", a.medicacion, true)}
+      ${dato("Notas", a.notas, true)}
+      ${dato("Alta en la app", fmtDate(a.fechaAlta))}
+    </dl>
+    <div class="ficha-editar"><button type="button" class="btn bordo" data-editar-alumno>Editar datos personales</button></div>
+
+    <h3 class="form-sub">Cursos</h3>
     ${ins.length ? ins.map((i) => {
       const c = cursoById(i.cursoId);
       const cuotas = cuotasDeInscripcion(i);
-      return `<div class="card ins-card" style="padding:14px">
-        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
-          <strong>${esc(insLabel(i))}</strong>
-          <span>${i.estado === "activa" ? '<span class="badge ok">Activa</span>' : `<span class="badge muted">${esc(i.estado)}</span>`}
-          <button type="button" class="btn link sm" data-fecha-ins="${i.id}">Fecha de comienzo</button>
-          <button type="button" class="btn link sm" data-edit-ins="${i.id}">Editar</button>
-          ${i.estado === "activa" ? `<button type="button" class="btn link sm" data-baja="${i.id}">Dar de baja</button><button type="button" class="btn link sm" data-fin="${i.id}">Finalizó</button>` : `<button type="button" class="btn link sm" data-reactivar="${i.id}">Reactivar</button>`}</span>
+      const pagoMat = db.pagos.filter((x) => x.inscripcionId === i.id && x.periodo === "matricula");
+      const aum = (i.aumentos || []).filter((x) => x.estado === "aplicado").sort((x, y) => cmpPeriod(x.desde, y.desde));
+      const comienzo = sinComienzo(i) ? "Sin fecha todavía" : fmtDate(i.fechaInicio);
+      return `<div class="card ins-card" style="padding:16px">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:12px">
+          <strong>${esc(c?.nombre || "?")}</strong>
+          ${i.estado === "activa" ? '<span class="badge ok">Activa</span>' : `<span class="badge muted">${esc(i.estado)}</span>`}
         </div>
-        <p class="muted">${sinComienzo(i) ? '<span class="badge warn">Sin fecha de comienzo</span>' : cmpPeriod(i.fechaInicio.slice(0, 7), thisPeriod()) > 0 ? `<span class="badge bordo">Comienza el ${fmtDate(i.fechaInicio)}</span>` : `Comenzó el ${fmtDate(i.fechaInicio)}`}${i.fechaInscripcion ? ` · Inscripto el ${fmtDate(i.fechaInscripcion)}` : ""} · Cuota ${money(i.cuotaMensual)}${Number(i.matricula) > 0 ? ` · Inscripción ${money(i.matricula)}` : ""}${esLibre(c) && !i.horario ? ' · <span class="badge warn">Horario a definir</span>' : ""}</p>
-        ${(i.aumentos || []).filter((x) => x.estado === "aplicado").length ? `<p class="muted">Aumentos: ${(i.aumentos || []).filter((x) => x.estado === "aplicado").sort((x, y) => cmpPeriod(x.desde, y.desde)).map((x) => `${periodLabel(x.desde)} +${pctFmt(x.pct)} → ${money(x.monto)}`).join(" · ")}</p>` : ""}
-        <div class="chips">${cuotas.map((q) => `<span class="badge ${q.estado === "pagada" ? "ok" : q.estado === "vencida" ? "danger" : "warn"}" title="${q.estado}">${periodLabel(q.periodo)}</span>`).join("")}</div>
+        <dl class="datos">
+          ${dato("Horario", esLibre(c) ? (i.horario || "A definir") : c?.horario)}
+          ${dato("Fecha de inscripción", fmtDate(i.fechaInscripcion))}
+          ${dato("Fecha de comienzo", comienzo)}
+          ${dato("Duración", c?.duracionMeses ? `${c.duracionMeses} ${Number(c.duracionMeses) === 1 ? "mes" : "meses"}` : "")}
+          ${dato("Cuota mensual actual", money(i.cuotaMensual))}
+          ${dato("Inscripción (matrícula)", Number(i.matricula) > 0 ? `${money(i.matricula)}${pagoMat.length ? ` · pagada (${pagoMat.map((x) => x.metodo).join(", ")})` : " · pendiente"}` : "Sin cargo")}
+          ${aum.length ? dato("Aumentos", aum.map((x) => `${periodLabel(x.desde)} +${pctFmt(x.pct)} → ${money(x.monto)}`).join(" · "), true) : ""}
+          ${i.fechaFin ? dato(i.estado === "baja" ? "Fecha de baja" : "Fecha de fin", fmtDate(i.fechaFin)) : ""}
+        </dl>
+        ${cuotas.length ? `<div class="chips" style="margin-top:12px">${cuotas.map((q) => `<span class="badge ${q.estado === "pagada" ? "ok" : q.estado === "vencida" ? "danger" : "warn"}" title="${q.estado}">${periodLabel(q.periodo)}</span>`).join("")}</div>` : ""}
+        <div class="toolbar ins-acciones">
+          <button type="button" class="btn ghost sm" data-edit-ins="${i.id}">Editar inscripción</button>
+          <button type="button" class="btn ghost sm" data-fecha-ins="${i.id}">Fecha de comienzo</button>
+          ${i.estado === "activa" ? `<button type="button" class="btn link sm" data-baja="${i.id}">Dar de baja</button><button type="button" class="btn link sm" data-fin="${i.id}">Finalizó</button>` : `<button type="button" class="btn link sm" data-reactivar="${i.id}">Reactivar</button>`}
+        </div>
       </div>`;
     }).join("") : '<p class="muted">No está inscripto en ningún curso.</p>'}
     <p><strong>Deuda total (todos los cursos):</strong> ${money(deudaAlumno(id))}</p>
     <div class="toolbar ficha-acciones">
-      <button type="button" class="btn ghost sm" data-editar-alumno>Editar datos</button>
       <button type="button" class="btn ghost sm" data-inscribir-otro>Inscribir en otro curso</button>
-    </div>
-    ${a.telefono ? `<p><a class="btn ghost sm" target="_blank" rel="noopener" href="https://wa.me/${esc(String(a.telefono).replace(/\D/g, ""))}">Abrir WhatsApp</a></p>` : ""}`;
+      ${numeroWhatsApp(a.telefono) ? `<a class="btn ghost sm" target="_blank" rel="noopener" href="https://wa.me/${numeroWhatsApp(a.telefono)}">Abrir WhatsApp</a>` : ""}
+    </div>`;
   openModal({
     title: nombreAlumno(a),
     body,
