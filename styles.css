@@ -169,6 +169,18 @@ dialog .card { box-shadow: none; }
 .card-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 8px; }
 .card-head h2 { margin: 0; }
 
+/* ---------- Tabla de alumnos ---------- */
+/* Curso: rojizo sobre fila blanca, blanco sobre fila rojiza */
+.tabla-alumnos tbody tr td .badge.bordo { background: #f1dfe2; border: 1px solid #e2c6cb; }
+.tabla-alumnos tbody tr:nth-child(even) td .badge.bordo { background: #fff; border-color: #e6cfd3; }
+/* Botones Ficha / Inscribir / Editar */
+.tabla-alumnos td.actions .btn.link {
+  background: #f1efef; color: var(--bordo); border: 1px solid #d9d4d4; border-radius: 99px;
+  box-shadow: 0 1px 3px rgba(60, 55, 55, .35); margin-left: 6px; padding: 6px 14px;
+}
+.tabla-alumnos td:nth-child(2), .tabla-alumnos td:nth-child(3) { white-space: nowrap; }
+.tabla-alumnos td.actions .btn.link:hover { background: #e7e3e3; box-shadow: 0 2px 6px rgba(60, 55, 55, .45); }
+
 /* ---------- Misc ---------- */
 .muted { color: var(--gris); font-size: 13px; }
 .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 24px; }
@@ -189,7 +201,7 @@ hr { border: none; border-top: 1px solid var(--linea); margin: 20px 0; }
 
 /* ---------- Responsive ---------- */
 html { -webkit-text-size-adjust: 100%; }
-body { overflow-wrap: anywhere; }
+body { overflow-wrap: break-word; }
 
 /* Tablet y celular */
 @media (max-width: 860px) {
@@ -283,6 +295,8 @@ body { overflow-wrap: anywhere; }
   td.actions .btn { flex: 1 1 auto; }
   td.actions .btn.link { background: var(--bordo-soft); border-radius: 99px; }
   td.actions .btn.link.danger { background: #f3f0ef; }
+  .tabla-alumnos td.actions .btn.link { background: #f1efef; margin-left: 0; }
+  .tabla-alumnos tbody tr:nth-child(even) { background: #fbf6f6; }
   tbody tr td:last-child { border-bottom: none; }
   td.empty { display: block; text-align: center; border: none; }
   tbody tr:has(td.empty) { border: none; background: none; }
