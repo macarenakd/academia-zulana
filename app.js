@@ -442,7 +442,7 @@ function viewAlumnos() {
     </div>
   </div>
   <div class="card table-wrap">
-    <table>
+    <table class="tabla-alumnos">
       <thead><tr><th>Alumno</th><th>DNI</th><th>Teléfono</th><th>Cursos</th><th class="num">Deuda</th><th></th></tr></thead>
       <tbody>
       ${

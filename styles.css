@@ -25,7 +25,7 @@ body {
   color: var(--texto);
   font-size: 15px;
   display: grid;
-  grid-template-columns: 248px 1fr;
+  grid-template-columns: 248px minmax(0, 1fr);
   min-height: 100vh;
 }
 
@@ -169,6 +169,26 @@ dialog .card { box-shadow: none; }
 .card-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 8px; }
 .card-head h2 { margin: 0; }
 
+/* ---------- Tabla de alumnos ---------- */
+/* Curso: sin borde, rojizo sobre fila blanca y blanco sobre fila rojiza */
+.tabla-alumnos .chips { flex-direction: column; align-items: flex-start; gap: 6px; }
+.tabla-alumnos tbody tr td .badge.bordo, .tabla-alumnos tbody tr td .badge.muted {
+  border: none; border-radius: 6px; padding: 6px 12px; line-height: 1.4;
+  font-size: 13px; font-weight: 500; letter-spacing: .1px;
+}
+.tabla-alumnos tbody tr td .badge.bordo { background: #f3e4e6; }
+.tabla-alumnos tbody tr:nth-child(even) td .badge.bordo { background: #fff; }
+.tabla-alumnos td:nth-child(4) { min-width: 190px; }
+.tabla-alumnos td:first-child .muted { max-width: 180px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tabla-alumnos th, .tabla-alumnos td { padding-left: 9px; padding-right: 9px; }
+/* Botones Ficha / Inscribir / Editar */
+.tabla-alumnos td.actions .btn.link {
+  background: #f1efef; color: var(--bordo); border: 1px solid #d9d4d4; border-radius: 99px;
+  box-shadow: 0 1px 3px rgba(60, 55, 55, .35); margin-left: 4px; padding: 6px 12px;
+}
+.tabla-alumnos td:nth-child(2), .tabla-alumnos td:nth-child(3) { white-space: nowrap; }
+.tabla-alumnos td.actions .btn.link:hover { background: #e7e3e3; box-shadow: 0 2px 6px rgba(60, 55, 55, .45); }
+
 /* ---------- Misc ---------- */
 .muted { color: var(--gris); font-size: 13px; }
 .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 24px; }
@@ -189,7 +209,7 @@ hr { border: none; border-top: 1px solid var(--linea); margin: 20px 0; }
 
 /* ---------- Responsive ---------- */
 html { -webkit-text-size-adjust: 100%; }
-body { overflow-wrap: anywhere; }
+body { overflow-wrap: break-word; }
 
 /* Tablet y celular */
 @media (max-width: 860px) {
@@ -283,6 +303,12 @@ body { overflow-wrap: anywhere; }
   td.actions .btn { flex: 1 1 auto; }
   td.actions .btn.link { background: var(--bordo-soft); border-radius: 99px; }
   td.actions .btn.link.danger { background: #f3f0ef; }
+  .tabla-alumnos td.actions .btn.link { background: #f1efef; margin-left: 0; }
+  .tabla-alumnos tbody tr:nth-child(even) { background: #fbf6f6; }
+  .tabla-alumnos .chips { align-items: flex-end; }
+  .tabla-alumnos td:nth-child(4) { min-width: 0; }
+  .tabla-alumnos td:first-child .muted { max-width: none; white-space: normal; }
+  .tabla-alumnos th, .tabla-alumnos td { padding-left: 0; padding-right: 0; }
   tbody tr td:last-child { border-bottom: none; }
   td.empty { display: block; text-align: center; border: none; }
   tbody tr:has(td.empty) { border: none; background: none; }
