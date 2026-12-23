@@ -185,12 +185,12 @@ dialog .card { box-shadow: none; }
 .tabla-alumnos td:first-child .muted { max-width: 180px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tabla-alumnos th, .tabla-alumnos td { padding-left: 9px; padding-right: 9px; }
 /* Botones Ficha / Inscribir / Editar */
-.tabla-alumnos td.actions .btn.link {
+.tabla-alumnos td.actions .btn.link, .btn.link.gris {
   background: #f1efef; color: var(--bordo); border: 1px solid #d9d4d4; border-radius: 99px;
   box-shadow: 0 1px 3px rgba(60, 55, 55, .35); margin-left: 4px; padding: 6px 12px;
 }
 .tabla-alumnos td:nth-child(2), .tabla-alumnos td:nth-child(3) { white-space: nowrap; }
-.tabla-alumnos td.actions .btn.link:hover { background: #e7e3e3; box-shadow: 0 2px 6px rgba(60, 55, 55, .45); }
+.tabla-alumnos td.actions .btn.link:hover, .btn.link.gris:hover { background: #e7e3e3; box-shadow: 0 2px 6px rgba(60, 55, 55, .45); }
 
 /* ---------- Misc ---------- */
 .muted { color: var(--gris); font-size: 13px; }
@@ -306,7 +306,7 @@ body { overflow-wrap: break-word; }
   td.actions .btn { flex: 1 1 auto; }
   td.actions .btn.link { background: var(--bordo-soft); border-radius: 99px; }
   td.actions .btn.link.danger { background: #f3f0ef; }
-  .tabla-alumnos td.actions .btn.link { background: #f1efef; margin-left: 0; }
+  .tabla-alumnos td.actions .btn.link, td.actions .btn.link.gris { background: #f1efef; margin-left: 0; }
   .tabla-alumnos tbody tr:nth-child(even) { background: #fbf6f6; }
   .tabla-alumnos .chips { align-items: flex-end; }
   .tabla-alumnos td:nth-child(4) { min-width: 0; }

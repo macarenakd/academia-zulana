@@ -581,7 +581,7 @@ function tablaPagos(pagos, compacto) {
           <td>${periodLabel(p.periodo)}</td>
           ${compacto ? "" : `<td>${esc(p.metodo)}</td>`}
           <td class="num">${money(p.monto)}</td>
-          ${compacto ? "" : `<td class="actions"><button class="btn link" data-act="recibo" data-id="${p.id}">Recibo</button><button class="btn link danger" data-act="borrar-pago" data-id="${p.id}">Anular</button></td>`}
+          ${compacto ? "" : `<td class="actions"><button class="btn link gris" data-act="recibo" data-id="${p.id}">Recibo</button><button class="btn link danger" data-act="borrar-pago" data-id="${p.id}">Anular</button></td>`}
         </tr>`;
       })
       .join("")}</tbody></table></div>`;
