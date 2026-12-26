@@ -139,6 +139,11 @@ input:focus, select:focus, textarea:focus { outline: none; border-color: var(--b
 .sug:hover, .sug:first-child { background: var(--bordo-soft); }
 .sug span { font-size: 12px; color: var(--gris); white-space: nowrap; }
 .sug-vacia { padding: 12px; color: var(--gris); font-size: 14px; }
+.course-card { position: relative; }
+.course-card .etiqueta-estado { margin-bottom: 10px; }
+.toolbar #f-alumnos { min-width: 140px; }
+.course-card.inactivo { opacity: .7; }
+.esquina-estado { float: right; margin: 0 0 8px 12px; }
 .sub-titulo { font-size: 18px; margin: 22px 0 10px; }
 
 .form-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
