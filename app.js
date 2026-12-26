@@ -526,7 +526,7 @@ function cardAlumnosDelCurso(cursos) {
   const filas = db.inscripciones
     .filter((i) => ids.has(i.cursoId) && i.estado === "activa")
     .map((i) => {
-      const deb = cuotasDeInscripcion(i).filter((c) => c.saldo > 0);
+      const deb = cuotasDeInscripcion(i).filter((c) => c.saldo > 0 && c.periodo !== "matricula");
       return { i, a: alumnoById(i.alumnoId), deb, deuda: deb.reduce((s, c) => s + c.saldo, 0), vencidas: deb.filter((c) => c.estado === "vencida").length };
     })
     .sort((x, y) => y.deuda - x.deuda || nombreAlumno(x.a).localeCompare(nombreAlumno(y.a)));
@@ -558,7 +558,7 @@ function cardAlumnosDelCurso(cursos) {
 function viewCuotas() {
   const q = ui.cuotasQ.toLowerCase();
   const cursosF = cursosFiltroCuotas();
-  let cuotas = todasLasCuotas();
+  let cuotas = todasLasCuotas().filter((c) => c.periodo !== "matricula"); // en Cuotas se ven solo las cuotas mensuales
   if (cursosF) { const ids = new Set(cursosF.map((c) => c.id)); cuotas = cuotas.filter((c) => ids.has(c.ins.cursoId)); }
   if (ui.cuotasFiltro === "adeudadas") cuotas = cuotas.filter((c) => c.saldo > 0);
   else if (ui.cuotasFiltro !== "todas") cuotas = cuotas.filter((c) => c.estado === ui.cuotasFiltro);
