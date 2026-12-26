@@ -154,7 +154,9 @@ function cuotasDeInscripcion(ins) {
 
   for (let p = inicio; cmpPeriod(p, limite) <= 0; p = addMonths(p, 1)) {
     const dia = String(Math.min(Number(db.config.diaVencimiento) || 10, 28)).padStart(2, "0");
-    out.push({ ins, curso, periodo: p, monto: cuotaEn(ins, p), pagado: pagado(p), vence: `${p}-${dia}` });
+    const monto = cuotaEn(ins, p);
+    const r = recargoCuota(p, monto, pagosIns.filter((x) => x.periodo === p), today());
+    out.push({ ins, curso, periodo: p, monto: monto + r, base: monto, recargo: r, pagado: pagado(p), vence: `${p}-${dia}` });
   }
   return out.map(finCuota);
 }
@@ -164,6 +166,64 @@ function finCuota(c) {
   if (saldo > 0) estado = c.vence < today() ? "vencida" : c.pagado > 0 ? "parcial" : "pendiente";
   else if (c.pagado > 0 && c.pagado < c.monto) estado = "parcial";
   return { ...c, saldo, estado };
+}
+/* ---------------- Recargos por pago fuera de término ----------------
+   Del 1 al día de vencimiento (10): cuota regular.
+   Del 11 al 20: recargo 1 ($8.000). Del 21 al último día del mes: recargo 2 ($10.000).
+   Cada mes que termina sin pagar suma $15.000 (mes atrasado), y en el mes en curso
+   se vuelve a sumar $8.000 del 11 al 20 o $10.000 del 21 a fin de mes.
+   Ej.: cuota de diciembre $10.000 → 1 al 10 de enero $25.000, 11 al 20 $33.000, 21 al 31 $35.000, 1 al 10 de febrero $40.000. */
+const RECARGOS = { r1: 8000, r2: 10000, r3: 15000 };
+const recargos = () => ({ ...RECARGOS, ...(db.config.recargos || {}) });
+function recargoEn(periodo, fecha) {
+  const mes = fecha.slice(0, 7);
+  if (cmpPeriod(mes, periodo) < 0) return 0; // pago adelantado
+  if (db.config.recargosDesde && cmpPeriod(periodo, db.config.recargosDesde) < 0) return 0; // cuotas anteriores a los recargos
+  const r = recargos();
+  const atrasados = mesesEntre(periodo, mes);
+  const dia = Number(fecha.slice(8, 10));
+  const tramo = dia <= (Number(db.config.diaVencimiento) || 10) ? 0 : dia <= 20 ? Number(r.r1) || 0 : Number(r.r2) || 0;
+  return atrasados * (Number(r.r3) || 0) + tramo;
+}
+const mesesEntre = (desde, hasta) => (Number(hasta.slice(0, 4)) - Number(desde.slice(0, 4))) * 12 + Number(hasta.slice(5, 7)) - Number(desde.slice(5, 7));
+// El recargo queda fijo el día en que se completa el pago; si todavía se debe, se calcula a la fecha indicada.
+function recargoCuota(periodo, monto, pagos, alDia) {
+  let acum = 0;
+  for (const p of [...pagos].sort((a, b) => a.fecha.localeCompare(b.fecha))) {
+    acum += Number(p.monto);
+    const r = recargoEn(periodo, p.fecha);
+    if (acum >= monto + r) return r;
+  }
+  return recargoEn(periodo, alDia);
+}
+// Explicación línea por línea del recargo, para poder contársela al alumno
+function detalleRecargo(ins, periodo, fecha) {
+  const r = recargos();
+  const dv = Number(db.config.diaVencimiento) || 10;
+  const { monto, recargo, saldo } = saldoAl(ins, periodo, fecha);
+  const pagado = db.pagos.filter((x) => x.inscripcionId === ins.id && x.periodo === periodo).reduce((s, x) => s + Number(x.monto), 0);
+  const mesPago = fecha.slice(0, 7);
+  const dia = Number(fecha.slice(8, 10));
+  const lineas = [[`Cuota de ${periodLabel(periodo)}`, monto]];
+  if (recargo) {
+    for (let m = periodo; cmpPeriod(m, mesPago) < 0; m = addMonths(m, 1))
+      lineas.push([`Recargo por mes atrasado: ${periodLabel(m)} terminó sin pagar la cuota`, Number(r.r3) || 0]);
+    if (dia > dv)
+      lineas.push([dia <= 20 ? `Recargo por pagar el ${fmtDate(fecha)}, entre el ${dv + 1} y el 20 de ${periodLabel(mesPago)}` : `Recargo por pagar el ${fmtDate(fecha)}, entre el 21 y el último día de ${periodLabel(mesPago)}`, dia <= 20 ? Number(r.r1) || 0 : Number(r.r2) || 0]);
+  }
+  if (pagado) lineas.push(["Ya pagado a cuenta", -pagado]);
+  return `<p class="dr-titulo">Por qué se cobra ${money(saldo)}</p>
+    <div class="dr-tabla">${lineas.map(([t, v]) => `<div class="dr-fila"><span>${esc(t)}</span><span class="num">${v < 0 ? "− " + money(-v) : money(v)}</span></div>`).join("")}
+    <div class="dr-fila dr-total"><span>Total a pagar</span><span class="num">${money(saldo)}</span></div></div>
+    <p class="muted dr-regla">La cuota vence el ${dv} de cada mes. Si se paga del ${dv + 1} al 20 se suman ${money(r.r1)}; del 21 a fin de mes, ${money(r.r2)}. Por cada mes que termina sin pagar la cuota se suman ${money(r.r3)}, y en el mes en que se paga vuelve a correr el recargo según el día.</p>`;
+}
+// Lo que falta pagar de una cuota mensual si se paga en la fecha indicada
+function saldoAl(ins, periodo, fecha) {
+  const monto = cuotaEn(ins, periodo);
+  const pagos = db.pagos.filter((x) => x.inscripcionId === ins.id && x.periodo === periodo);
+  const pagado = pagos.reduce((s, x) => s + Number(x.monto), 0);
+  const r = recargoCuota(periodo, monto, pagos, fecha);
+  return { monto, recargo: r, saldo: Math.max(monto + r - pagado, 0) };
 }
 /* ---------------- Aumentos por IPC ----------------
    Cada inscripción aumenta cada 3 meses desde su mes de inicio.
@@ -586,7 +646,7 @@ function viewCuotas() {
       <select id="f-cuotas">${opt("todas", "Todas")}${opt("adeudadas", "Adeudadas")}${opt("vencida", "Vencidas")}${opt("pendiente", "Pendientes")}${opt("parcial", "Pago parcial")}${opt("pagada", "Pagadas")}</select>
     </div>
   </div>
-  <p class="muted">Las cuotas se generan solas cada mes para cada inscripción activa. Vencen el día ${db.config.diaVencimiento} de cada mes.</p>
+  <p class="muted">Las cuotas se generan solas cada mes para cada inscripción activa. Vencen el día ${db.config.diaVencimiento} de cada mes; después se suma el recargo (${money(recargos().r1)} hasta el 20, ${money(recargos().r2)} hasta fin de mes y ${money(recargos().r3)} por cada mes que pasa sin pagar, más el recargo del mes en curso).</p>
   ${cursosF ? (cursosF.length ? cardAlumnosDelCurso(cursosF) : `<div class="card empty">Ningún curso coincide con “${esc(ui.cuotasCursoQ)}”.</div>`) : ""}
   ${cursosF && cursosF.length ? `<h2 class="sub-titulo">Cuotas del curso</h2>` : ""}
   <div class="card">${tablaCuotas(cuotas, false)}</div>`;
@@ -603,7 +663,7 @@ function tablaCuotas(cuotas, compacto) {
         <td>${esc(insLabel(c.ins))}</td>
         <td>${periodLabel(c.periodo)}</td>
         ${compacto ? "" : `<td>${fmtDate(c.vence)}</td>`}
-        <td class="num ${c.saldo > 0 ? "deuda" : ""}">${c.saldo > 0 ? money(c.saldo) : money(c.monto)}</td>
+        <td class="num ${c.saldo > 0 ? "deuda" : ""}">${c.saldo > 0 ? money(c.saldo) : money(c.monto)}${c.recargo ? `<div class="muted nota-recargo">incluye recargo ${money(c.recargo)}</div>` : ""}</td>
         ${compacto ? "" : `<td>${estadoBadge(c.estado)}</td>`}
         <td class="actions">${c.saldo > 0 ? `<button class="btn gold sm" data-act="cobrar" data-ins="${c.ins.id}" data-periodo="${c.periodo}" data-monto="${c.saldo}">Cobrar</button>` : ""}</td>
       </tr>`
@@ -665,6 +725,12 @@ function viewAjustes() {
       <h2>Vencimiento</h2>
       <div class="field"><label>Día del mes en que vence la cuota</label>
         <input type="number" id="cfg-dia" min="1" max="28" value="${db.config.diaVencimiento}"></div>
+      <h3 class="form-sub">Recargos por pago fuera de término</h3>
+      <div class="field"><label>Del día ${(Number(db.config.diaVencimiento) || 10) + 1} al 20</label><input type="number" id="cfg-r1" min="0" step="1" value="${recargos().r1}"></div>
+      <div class="field"><label>Del 21 al último día del mes</label><input type="number" id="cfg-r2" min="0" step="1" value="${recargos().r2}"></div>
+      <div class="field"><label>Por cada mes atrasado (se suma al terminar cada mes)</label><input type="number" id="cfg-r3" min="0" step="1" value="${recargos().r3}"></div>
+      <div class="field"><label>Aplicar recargos desde la cuota de</label><input type="month" id="cfg-rdesde" value="${esc(db.config.recargosDesde || thisPeriod())}"></div>
+      <p class="muted">Se suman solos a la cuota que no se pagó a tiempo. Las cuotas anteriores a ese mes no tienen recargo. La matrícula tampoco.</p>
       <p><button class="btn bordo" data-act="guardar-config">Guardar</button></p>
     </div>
     <div class="card">
@@ -847,6 +913,8 @@ const actions = {
   "guardar-config": () => {
     const d = Math.min(Math.max(Number($("#cfg-dia").value) || 10, 1), 28);
     db.config.diaVencimiento = d;
+    db.config.recargosDesde = $("#cfg-rdesde").value || thisPeriod();
+    db.config.recargos = { r1: Math.max(Number($("#cfg-r1").value) || 0, 0), r2: Math.max(Number($("#cfg-r2").value) || 0, 0), r3: Math.max(Number($("#cfg-r3").value) || 0, 0) };
     save(); render(); toast("Ajustes guardados");
   },
   "avisar-aumento": ({ ins, mes }) => {
@@ -900,12 +968,12 @@ const actions = {
   backup: () => download(`zulana-backup-${today()}.json`, JSON.stringify(db, null, 2), "application/json"),
   demo: () => {
     if (db.alumnos.length && !confirm("Esto reemplaza los datos actuales por datos de ejemplo. ¿Continuar?")) return;
-    const keep = { formUrl: db.config.formUrl, formClave: db.config.formClave, ipc: db.config.ipc, redondeo: db.config.redondeo, msgAumento: db.config.msgAumento };
+    const keep = { formUrl: db.config.formUrl, formClave: db.config.formClave, ipc: db.config.ipc, redondeo: db.config.redondeo, msgAumento: db.config.msgAumento, recargos: db.config.recargos, recargosDesde: db.config.recargosDesde };
     db = demoData(); Object.assign(db.config, keep); save(); go("panel"); toast("Datos de ejemplo cargados");
   },
   reset: () => {
     if (!confirm("¿Borrar TODOS los datos? Esta acción no se puede deshacer.")) return;
-    const keep = { formUrl: db.config.formUrl, formClave: db.config.formClave, ipc: db.config.ipc, redondeo: db.config.redondeo, msgAumento: db.config.msgAumento };
+    const keep = { formUrl: db.config.formUrl, formClave: db.config.formClave, ipc: db.config.ipc, redondeo: db.config.redondeo, msgAumento: db.config.msgAumento, recargos: db.config.recargos, recargosDesde: db.config.recargosDesde };
     db = defaultData(); Object.assign(db.config, keep); save(); go("panel"); toast("Datos borrados");
   },
 };
@@ -1226,7 +1294,8 @@ function formPago(pre = {}) {
       ${field("Alumno y curso *", `<select name="inscripcionId" id="pg-ins" required>${insOpts}</select>`, true)}
       ${field("Concepto *", `<select name="periodo" id="pg-periodo" required></select>`)}
       ${field("Monto *", `<input name="monto" id="pg-monto" type="number" min="1" required>`)}
-      ${field("Fecha de pago *", `<input name="fecha" type="date" required value="${today()}">`)}
+      ${field("Fecha de pago *", `<input name="fecha" id="pg-fecha" type="date" required value="${today()}">`)}
+      <div class="full detalle-recargo" id="pg-recargo" hidden></div>
       ${field("Medio de pago *", `<select name="metodo"><option>Efectivo</option><option>Transferencia</option><option>Mercado Pago</option><option>Tarjeta de débito</option><option>Tarjeta de crédito</option></select>`)}
       ${field("Observaciones", `<input name="nota">`, true)}
     </div>`,
@@ -1241,21 +1310,40 @@ function formPago(pre = {}) {
         let p = addMonths(thisPeriod(), 1);
         for (let k = 0; k < 3 && cmpPeriod(p, fin) <= 0; k++, p = addMonths(p, 1)) {
           if (ins.fechaInicio && cmpPeriod(p, ins.fechaInicio.slice(0, 7)) >= 0 && !cuotas.some((c) => c.periodo === p))
-            cuotas.push({ periodo: p, monto: cuotaEn(ins, p), saldo: cuotaEn(ins, p) - db.pagos.filter((x) => x.inscripcionId === ins.id && x.periodo === p).reduce((s, x) => s + Number(x.monto), 0) });
+            cuotas.push({ periodo: p, ...saldoAl(ins, p, today()) });
         }
+        const fecha = $("#pg-fecha").value || today();
+        cuotas.forEach((c) => { if (c.periodo !== "matricula") c.saldo = saldoAl(ins, c.periodo, fecha).saldo; });
         const sel = $("#pg-periodo");
+        const previo = sel.value;
         const pend = cuotas.filter((c) => c.saldo > 0);
         sel.innerHTML = (pend.length ? pend : cuotas)
           .map((c) => `<option value="${c.periodo}" data-saldo="${c.saldo}">${periodLabel(c.periodo)}${c.saldo > 0 ? ` — debe ${money(c.saldo)}` : " — pagada"}</option>`).join("");
         if (first && pre.periodo) sel.value = pre.periodo;
-        $("#pg-monto").value = (first && pre.monto) || sel.selectedOptions[0]?.dataset.saldo || ins.cuotaMensual;
+        else if (previo && [...sel.options].some((o) => o.value === previo)) sel.value = previo;
+        $("#pg-monto").value = sel.selectedOptions[0]?.dataset.saldo || ins.cuotaMensual;
+        avisoRecargo();
+      };
+      const avisoRecargo = () => {
+        const ins = inscById($("#pg-ins").value);
+        const per = $("#pg-periodo").value;
+        const fecha = $("#pg-fecha").value || today();
+        const h = $("#pg-recargo");
+        const r = per && per !== "matricula" ? saldoAl(ins, per, fecha) : null;
+        h.hidden = !(r && r.recargo && r.saldo);
+        if (!h.hidden) h.innerHTML = detalleRecargo(ins, per, fecha);
       };
       $("#pg-ins").onchange = () => fillPeriodos(false);
-      $("#pg-periodo").onchange = () => ($("#pg-monto").value = $("#pg-periodo").selectedOptions[0].dataset.saldo);
+      $("#pg-fecha").onchange = () => fillPeriodos(false);
+      $("#pg-periodo").onchange = () => { $("#pg-monto").value = $("#pg-periodo").selectedOptions[0].dataset.saldo; avisoRecargo(); };
       fillPeriodos(true);
     },
     onSubmit: (d) => {
       const pago = { id: uid(), ...d, monto: Number(d.monto) };
+      if (d.periodo !== "matricula") {
+        const r = saldoAl(inscById(d.inscripcionId), d.periodo, d.fecha);
+        if (r.recargo && pago.monto >= r.saldo) pago.recargo = r.recargo;
+      }
       db.pagos.push(pago);
       save(); render();
       toast("Pago registrado");
@@ -1360,6 +1448,7 @@ function imprimirRecibo(pagoId) {
     <table><thead><tr><th>Curso</th><th>Concepto</th><th>Medio</th><th class="num">Importe</th></tr></thead>
     <tbody><tr><td>${esc(c?.nombre)}</td><td>${periodLabel(p.periodo)}</td><td>${esc(p.metodo)}</td><td class="num">${money(p.monto)}</td></tr></tbody></table>
     ${p.nota ? `<p class="muted">Obs.: ${esc(p.nota)}</p>` : ""}
+    ${p.recargo ? `<p class="muted">Incluye recargo por pago fuera de término: ${money(p.recargo)}.</p>` : ""}
     <div class="r-total">Total: ${money(p.monto)}</div>
     <div class="r-foot"><span>Documento no válido como factura</span><span>______________________<br>Firma y aclaración</span></div>`;
   window.print();
@@ -1433,6 +1522,7 @@ function demoData() {
   });
   return d;
 }
+if (!db.config.recargosDesde) { db.config.recargosDesde = thisPeriod(); save(); }
 
 // Inscripciones cargadas antes de los aumentos automáticos: su cuota ya está al día, aumentan desde ahora
 db.inscripciones.forEach((i) => { if (!i.creada) i.creada = today(); });
