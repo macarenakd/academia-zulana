@@ -16,7 +16,7 @@ const defaultData = () => ({
 let db = load();
 if (!db.config.formClave) { db.config.formClave = [...crypto.getRandomValues(new Uint8Array(12))].map((b) => b.toString(16).padStart(2, "0")).join(""); save(); }
 let currentView = "panel";
-const ui = { alumnosQ: "", pagosMes: "", cuotasFiltro: "todas", cuotasQ: "" };
+const ui = { alumnosQ: "", pagosMes: "", cuotasFiltro: "todas", cuotasQ: "", cuotasCursoQ: "", cuotasCursoId: "", cuotasCursoAbierto: false };
 
 /* ---------------- Persistencia ---------------- */
 function load() {
@@ -502,9 +502,64 @@ function viewCursos() {
   }`;
 }
 
+// Cursos que coinciden con el filtro de Cuotas: el elegido de la lista, o los que contienen lo escrito
+function cursosFiltroCuotas() {
+  if (ui.cuotasCursoId) return db.cursos.filter((c) => c.id === ui.cuotasCursoId);
+  const q = norm(ui.cuotasCursoQ);
+  return q ? db.cursos.filter((c) => norm(cursoLabel(c)).includes(q)) : null;
+}
+function sugerenciasCurso() {
+  if (!ui.cuotasCursoAbierto || ui.cuotasCursoId) return "";
+  const q = norm(ui.cuotasCursoQ);
+  const lista = [...db.cursos].filter((c) => !q || norm(cursoLabel(c)).includes(q)).sort((x, y) => cursoLabel(x).localeCompare(cursoLabel(y)));
+  if (!lista.length) return `<div class="sugerencias"><div class="sug-vacia">Ningún curso coincide</div></div>`;
+  return `<div class="sugerencias" role="listbox">${lista
+    .map((c) => {
+      const n = db.inscripciones.filter((i) => i.cursoId === c.id && i.estado === "activa").length;
+      return `<button type="button" class="sug" data-curso-sug="${c.id}">${esc(cursoLabel(c))}<span>${n} ${n === 1 ? "alumno" : "alumnos"}</span></button>`;
+    })
+    .join("")}</div>`;
+}
+function cardAlumnosDelCurso(cursos) {
+  const ids = new Set(cursos.map((c) => c.id));
+  const titulo = cursos.length === 1 ? esc(cursoLabel(cursos[0])) : `${cursos.length} cursos que coinciden`;
+  const filas = db.inscripciones
+    .filter((i) => ids.has(i.cursoId) && i.estado === "activa")
+    .map((i) => {
+      const deb = cuotasDeInscripcion(i).filter((c) => c.saldo > 0);
+      return { i, a: alumnoById(i.alumnoId), deb, deuda: deb.reduce((s, c) => s + c.saldo, 0), vencidas: deb.filter((c) => c.estado === "vencida").length };
+    })
+    .sort((x, y) => y.deuda - x.deuda || nombreAlumno(x.a).localeCompare(nombreAlumno(y.a)));
+  const deben = filas.filter((f) => f.deuda > 0);
+  const total = deben.reduce((s, f) => s + f.deuda, 0);
+  return `<div class="card">
+    <div class="card-head"><h2>Alumnos de ${titulo}</h2></div>
+    <p class="muted" style="margin-top:0">${filas.length} ${filas.length === 1 ? "alumno inscripto" : "alumnos inscriptos"} · ${deben.length ? `<strong class="deuda">${deben.length} ${deben.length === 1 ? "debe" : "deben"} ${money(total)}</strong>` : "todos al día"}</p>
+    ${
+      filas.length
+        ? `<div class="table-wrap"><table>
+      <thead><tr><th>Alumno</th><th>Curso</th><th>Debe</th><th class="num">Deuda</th><th></th></tr></thead>
+      <tbody>${filas
+        .map(
+          (f) => `<tr>
+          <td>${esc(nombreAlumno(f.a))}</td>
+          <td>${esc(insLabel(f.i))}</td>
+          <td>${f.deb.length ? `${f.deb.map((c) => `<span class="badge ${c.estado === "vencida" ? "danger" : "warn"}">${periodLabel(c.periodo)}</span>`).join(" ")}` : '<span class="badge ok">Al día</span>'}</td>
+          <td class="num ${f.deuda > 0 ? "deuda" : ""}">${money(f.deuda)}</td>
+          <td class="actions"><button class="btn link gris" data-act="ficha-alumno" data-id="${f.i.alumnoId}">Ficha</button></td>
+        </tr>`
+        )
+        .join("")}</tbody></table></div>`
+        : `<div class="empty">No hay alumnos activos en este curso.</div>`
+    }
+  </div>`;
+}
+
 function viewCuotas() {
   const q = ui.cuotasQ.toLowerCase();
+  const cursosF = cursosFiltroCuotas();
   let cuotas = todasLasCuotas();
+  if (cursosF) { const ids = new Set(cursosF.map((c) => c.id)); cuotas = cuotas.filter((c) => ids.has(c.ins.cursoId)); }
   if (ui.cuotasFiltro === "adeudadas") cuotas = cuotas.filter((c) => c.saldo > 0);
   else if (ui.cuotasFiltro !== "todas") cuotas = cuotas.filter((c) => c.estado === ui.cuotasFiltro);
   if (q) cuotas = cuotas.filter((c) => `${nombreAlumno(alumnoById(c.ins.alumnoId))} ${c.curso.nombre}`.toLowerCase().includes(q));
@@ -514,11 +569,17 @@ function viewCuotas() {
   <div class="view-head">
     <h1>Cuotas</h1>
     <div class="toolbar">
-      <input type="search" id="q-cuotas" placeholder="Buscar alumno o curso" value="${esc(ui.cuotasQ)}">
+      <div class="filtro-curso">
+        <input type="search" id="q-curso-cuotas" placeholder="Filtrar por curso" autocomplete="off" value="${esc(ui.cuotasCursoQ)}">
+        ${sugerenciasCurso()}
+      </div>
+      <input type="search" id="q-cuotas" placeholder="Buscar alumno" value="${esc(ui.cuotasQ)}">
       <select id="f-cuotas">${opt("todas", "Todas")}${opt("adeudadas", "Adeudadas")}${opt("vencida", "Vencidas")}${opt("pendiente", "Pendientes")}${opt("parcial", "Pago parcial")}${opt("pagada", "Pagadas")}</select>
     </div>
   </div>
   <p class="muted">Las cuotas se generan solas cada mes para cada inscripción activa. Vencen el día ${db.config.diaVencimiento} de cada mes.</p>
+  ${cursosF ? (cursosF.length ? cardAlumnosDelCurso(cursosF) : `<div class="card empty">Ningún curso coincide con “${esc(ui.cuotasCursoQ)}”.</div>`) : ""}
+  ${cursosF && cursosF.length ? `<h2 class="sub-titulo">Cuotas del curso</h2>` : ""}
   <div class="card">${tablaCuotas(cuotas, false)}</div>`;
 }
 
@@ -714,6 +775,24 @@ function bind() {
   if (qa) qa.oninput = (e) => { ui.alumnosQ = e.target.value; rerenderKeepFocus("#q-alumnos"); };
   const qc = $("#q-cuotas");
   if (qc) qc.oninput = (e) => { ui.cuotasQ = e.target.value; rerenderKeepFocus("#q-cuotas"); };
+  const qcc = $("#q-curso-cuotas");
+  if (qcc) {
+    qcc.onfocus = () => { if (!ui.cuotasCursoAbierto && !ui.cuotasCursoId) { ui.cuotasCursoAbierto = true; rerenderKeepFocus("#q-curso-cuotas"); } };
+    qcc.oninput = (e) => { ui.cuotasCursoQ = e.target.value; ui.cuotasCursoId = ""; ui.cuotasCursoAbierto = true; rerenderKeepFocus("#q-curso-cuotas"); };
+    qcc.onblur = () => setTimeout(() => { if (ui.cuotasCursoAbierto && document.activeElement?.id !== "q-curso-cuotas") { ui.cuotasCursoAbierto = false; render(); } }, 150);
+    qcc.onkeydown = (e) => {
+      if (e.key === "Enter") { e.preventDefault(); const b = $("[data-curso-sug]"); if (b) b.dispatchEvent(new Event("pointerdown")); }
+      if (e.key === "Escape") { ui.cuotasCursoAbierto = false; qcc.blur(); render(); }
+    };
+  }
+  $("#app").querySelectorAll("[data-curso-sug]").forEach((el) =>
+    el.addEventListener("pointerdown", (e) => {
+      e.preventDefault?.();
+      const c = cursoById(el.dataset.cursoSug);
+      ui.cuotasCursoId = c.id; ui.cuotasCursoQ = cursoLabel(c); ui.cuotasCursoAbierto = false;
+      render();
+    })
+  );
   const fc = $("#f-cuotas");
   if (fc) fc.onchange = (e) => { ui.cuotasFiltro = e.target.value; render(); };
   const fp = $("#f-pagos");
