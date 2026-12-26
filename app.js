@@ -732,8 +732,8 @@ function viewAjustes() {
       <div class="field"><label>Aplicar recargos desde la cuota de</label><input type="month" id="cfg-rdesde" value="${esc(db.config.recargosDesde || thisPeriod())}"></div>
       <p class="muted">Se suman solos a la cuota que no se pagó a tiempo. Las cuotas anteriores a ese mes no tienen recargo. La matrícula tampoco.</p>
       <h3 class="form-sub">Mail de la academia</h3>
-      <div class="field"><label>Mail donde la academia recibe respuestas (por ejemplo, el Hotmail)</label><input type="email" id="cfg-mail" value="${esc(db.config.mailAcademia || "")}" placeholder="academia@hotmail.com"></div>
-      <p class="muted">Aparece al pie de los recibos y, si un alumno responde el mail, la respuesta llega acá.</p>
+      <div class="field"><label>Mail desde el que salen los recibos</label><input type="email" id="cfg-mail" value="${esc(db.config.mailAcademia || "")}" placeholder="info@academiazulana.com.ar"></div>
+      <p class="muted">Aparece al pie de los recibos y las respuestas de los alumnos llegan acá. Para que los recibos salgan desde esta dirección, tiene que estar agregada en el Gmail de la planilla como “Enviar como”.</p>
       <p><button class="btn bordo" data-act="guardar-config">Guardar</button></p>
     </div>
     <div class="card">
@@ -793,7 +793,7 @@ function cardFormularioOnline() {
         <li>Tocá <strong>Implementar → Nueva implementación</strong>. En tipo elegí <strong>Aplicación web</strong>. En “Ejecutar como” dejá <strong>Yo</strong> y en “Quién tiene acceso” elegí <strong>Cualquier usuario</strong>. Tocá <strong>Implementar</strong> y autorizá con tu cuenta de Google.</li>
         <li>Copiá la <strong>URL de la aplicación web</strong> (termina en <code>/exec</code>) y pegala acá abajo.</li>
       </ol>
-      <p class="muted"><strong>Recibos por mail:</strong> el mismo código envía los recibos desde tu cuenta de Google (hasta 100 por día, gratis). Si ya lo habías conectado antes, actualizalo una vez: pegá el código nuevo, tocá <strong>Implementar → Administrar implementaciones</strong>, el lápiz, en Versión elegí <strong>Nueva versión</strong> y <strong>Implementar</strong>. Google te va a pedir permiso para enviar mails: aceptalo. La URL no cambia.</p>
+      <p class="muted"><strong>Recibos por mail:</strong> el mismo código envía los recibos con PDF adjunto desde el mail de la academia (si está agregado en este Gmail como “Enviar como”) o, si no, desde esta cuenta de Google. Hasta 100 por día, gratis. Si ya lo habías conectado antes, actualizalo una vez: pegá el código nuevo, tocá <strong>Implementar → Administrar implementaciones</strong>, el lápiz, en Versión elegí <strong>Nueva versión</strong> y <strong>Implementar</strong>. Google te va a pedir permiso para enviar mails: aceptalo. La URL no cambia.</p>
       <p class="muted">El código ya trae tu clave secreta. Sin esa clave, el script no devuelve ningún dato, y solo responde con las filas del nombre buscado.</p>
       <textarea id="cfg-script" rows="6" readonly>${esc(appsScript(cfg.formClave || ""))}</textarea>
       <div class="toolbar" style="margin-top:10px"><button class="btn ghost" data-act="copiar-script">Copiar código</button></div>
@@ -846,8 +846,15 @@ function doPost(e) {
   if (p.responder) opciones.replyTo = p.responder; // las respuestas del alumno llegan al mail de la academia
   if (p.logo) opciones.inlineImages = { logo: Utilities.newBlob(Utilities.base64Decode(p.logo), "image/jpeg", "logo.jpg") };
   if (p.pdf) opciones.attachments = [Utilities.newBlob(p.pdf, "text/html", "recibo.html").getAs("application/pdf").setName(p.archivo || "Recibo.pdf")];
+  // Si el mail de la academia está agregado en Gmail como "Enviar como", el recibo sale desde esa dirección
+  const desde = String(p.desde || "").toLowerCase();
+  if (desde && GmailApp.getAliases().map((a) => a.toLowerCase()).includes(desde)) {
+    opciones.from = desde;
+    GmailApp.sendEmail(opciones.to, opciones.subject, "", opciones);
+    return json({ ok: true, desde });
+  }
   MailApp.sendEmail(opciones);
-  return json({ ok: true, quedan: MailApp.getRemainingDailyQuota() });
+  return json({ ok: true, desde: Session.getEffectiveUser().getEmail(), alias: !!desde });
 }
 
 function norm(s) {
@@ -1555,7 +1562,7 @@ async function enviarReciboMail(pagoId, para) {
   try {
     const r = await fetch(cfg.formUrl, {
       method: "POST",
-      body: JSON.stringify({ clave: cfg.formClave, accion: "recibo", para, asunto: asuntoRecibo(pagoId), remitente: cfg.academia || "Academia Zulana", responder: cfg.mailAcademia || "", html: reciboMailHTML(pagoId, true), pdf: reciboMailHTML(pagoId, false), archivo: `Recibo-${nro}.pdf`, logo: LOGO_SRC.split(",")[1] }),
+      body: JSON.stringify({ clave: cfg.formClave, accion: "recibo", para, asunto: asuntoRecibo(pagoId), remitente: cfg.academia || "Academia Zulana", responder: cfg.mailAcademia || "", desde: cfg.mailAcademia || "", html: reciboMailHTML(pagoId, true), pdf: reciboMailHTML(pagoId, false), archivo: `Recibo-${nro}.pdf`, logo: LOGO_SRC.split(",")[1] }),
     });
     let data;
     try { data = await r.json(); } catch { data = { error: "accion" }; }
@@ -1563,9 +1570,10 @@ async function enviarReciboMail(pagoId, para) {
     if (data.error === "clave") throw new Error("La clave no coincide con la del código de Google.");
     if (data.error === "mail") throw new Error(`El mail “${para}” no parece válido.`);
     if (data.error) throw new Error(data.error);
-    p.enviado = { a: para, fecha: today() };
+    p.enviado = { a: para, fecha: today(), desde: data.desde || "" };
     save(); render();
-    toast(`Recibo enviado a ${para}`);
+    toast(`Recibo enviado a ${para}${data.desde ? ` desde ${data.desde}` : ""}`);
+    if (data.alias) setTimeout(() => toast(`Salió desde ${data.desde} porque ${cfg.mailAcademia} todavía no está en Gmail como “Enviar como”`), 3200);
   } catch (e) {
     if (confirm(`No se pudo enviar el recibo solo. ${e.message || ""}\n\n¿Querés abrirlo en Hotmail para enviarlo vos?`)) abrirEnHotmail(pagoId, para);
   }
