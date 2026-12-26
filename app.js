@@ -170,7 +170,9 @@ function finCuota(c) {
 /* ---------------- Recargos por pago fuera de término ----------------
    Del 1 al día de vencimiento (10): cuota regular.
    Del 11 al 20: recargo 1 ($8.000). Del 21 al último día del mes: recargo 2 ($10.000).
-   Desde el mes siguiente: recargo por mes atrasado ($15.000, fijo). */
+   Cada mes que termina sin pagar suma $15.000 (mes atrasado), y en el mes en curso
+   se vuelve a sumar $8.000 del 11 al 20 o $10.000 del 21 a fin de mes.
+   Ej.: cuota de diciembre $10.000 → 1 al 10 de enero $25.000, 11 al 20 $33.000, 21 al 31 $35.000, 1 al 10 de febrero $40.000. */
 const RECARGOS = { r1: 8000, r2: 10000, r3: 15000 };
 const recargos = () => ({ ...RECARGOS, ...(db.config.recargos || {}) });
 function recargoEn(periodo, fecha) {
@@ -178,15 +180,20 @@ function recargoEn(periodo, fecha) {
   if (cmpPeriod(mes, periodo) < 0) return 0; // pago adelantado
   if (db.config.recargosDesde && cmpPeriod(periodo, db.config.recargosDesde) < 0) return 0; // cuotas anteriores a los recargos
   const r = recargos();
-  if (cmpPeriod(mes, periodo) > 0) return Number(r.r3) || 0;
+  const atrasados = mesesEntre(periodo, mes);
   const dia = Number(fecha.slice(8, 10));
-  if (dia <= (Number(db.config.diaVencimiento) || 10)) return 0;
-  return dia <= 20 ? Number(r.r1) || 0 : Number(r.r2) || 0;
+  const tramo = dia <= (Number(db.config.diaVencimiento) || 10) ? 0 : dia <= 20 ? Number(r.r1) || 0 : Number(r.r2) || 0;
+  return atrasados * (Number(r.r3) || 0) + tramo;
 }
+const mesesEntre = (desde, hasta) => (Number(hasta.slice(0, 4)) - Number(desde.slice(0, 4))) * 12 + Number(hasta.slice(5, 7)) - Number(desde.slice(5, 7));
 const tramoRecargo = (periodo, fecha) => {
-  const mes = fecha.slice(0, 7);
-  if (cmpPeriod(mes, periodo) > 0) return "por mes atrasado";
-  return Number(fecha.slice(8, 10)) <= 20 ? `por pagar del ${(Number(db.config.diaVencimiento) || 10) + 1} al 20` : "por pagar del 21 a fin de mes";
+  const r = recargos();
+  const n = mesesEntre(periodo, fecha.slice(0, 7));
+  const dia = Number(fecha.slice(8, 10));
+  const partes = [];
+  if (n > 0) partes.push(`${n} ${n === 1 ? "mes atrasado" : "meses atrasados"} (${money(n * r.r3)})`);
+  if (dia > (Number(db.config.diaVencimiento) || 10)) partes.push(dia <= 20 ? `pago del ${(Number(db.config.diaVencimiento) || 10) + 1} al 20 (${money(r.r1)})` : `pago del 21 a fin de mes (${money(r.r2)})`);
+  return `por ${partes.join(" + ")}`;
 };
 // El recargo queda fijo el día en que se completa el pago; si todavía se debe, se calcula a la fecha indicada.
 function recargoCuota(periodo, monto, pagos, alDia) {
@@ -627,7 +634,7 @@ function viewCuotas() {
       <select id="f-cuotas">${opt("todas", "Todas")}${opt("adeudadas", "Adeudadas")}${opt("vencida", "Vencidas")}${opt("pendiente", "Pendientes")}${opt("parcial", "Pago parcial")}${opt("pagada", "Pagadas")}</select>
     </div>
   </div>
-  <p class="muted">Las cuotas se generan solas cada mes para cada inscripción activa. Vencen el día ${db.config.diaVencimiento} de cada mes; después se suma el recargo (${money(recargos().r1)} hasta el 20, ${money(recargos().r2)} hasta fin de mes y ${money(recargos().r3)} si pasa el mes).</p>
+  <p class="muted">Las cuotas se generan solas cada mes para cada inscripción activa. Vencen el día ${db.config.diaVencimiento} de cada mes; después se suma el recargo (${money(recargos().r1)} hasta el 20, ${money(recargos().r2)} hasta fin de mes y ${money(recargos().r3)} por cada mes que pasa sin pagar, más el recargo del mes en curso).</p>
   ${cursosF ? (cursosF.length ? cardAlumnosDelCurso(cursosF) : `<div class="card empty">Ningún curso coincide con “${esc(ui.cuotasCursoQ)}”.</div>`) : ""}
   ${cursosF && cursosF.length ? `<h2 class="sub-titulo">Cuotas del curso</h2>` : ""}
   <div class="card">${tablaCuotas(cuotas, false)}</div>`;
@@ -709,7 +716,7 @@ function viewAjustes() {
       <h3 class="form-sub">Recargos por pago fuera de término</h3>
       <div class="field"><label>Del día ${(Number(db.config.diaVencimiento) || 10) + 1} al 20</label><input type="number" id="cfg-r1" min="0" step="1" value="${recargos().r1}"></div>
       <div class="field"><label>Del 21 al último día del mes</label><input type="number" id="cfg-r2" min="0" step="1" value="${recargos().r2}"></div>
-      <div class="field"><label>Mes atrasado (desde el mes siguiente)</label><input type="number" id="cfg-r3" min="0" step="1" value="${recargos().r3}"></div>
+      <div class="field"><label>Por cada mes atrasado (se suma al terminar cada mes)</label><input type="number" id="cfg-r3" min="0" step="1" value="${recargos().r3}"></div>
       <div class="field"><label>Aplicar recargos desde la cuota de</label><input type="month" id="cfg-rdesde" value="${esc(db.config.recargosDesde || thisPeriod())}"></div>
       <p class="muted">Se suman solos a la cuota que no se pagó a tiempo. Las cuotas anteriores a ese mes no tienen recargo. La matrícula tampoco.</p>
       <p><button class="btn bordo" data-act="guardar-config">Guardar</button></p>
