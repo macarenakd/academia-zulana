@@ -1529,7 +1529,6 @@ function pedirMailRecibo(pagoId, volver) {
     title: "Enviar recibo por mail",
     body: `<p>${esc(nombreAlumno(a))} · ${periodLabel(p.periodo)} · <strong>${money(p.monto)}</strong></p>
       ${field("Enviar a *", `<input name="para" id="mr-para" type="email" required value="${esc(a.email || "")}" placeholder="mail@ejemplo.com" autocomplete="off">`, true)}
-      <p class="muted">Viene cargado el mail del alumno. Si el recibo tiene que ir a otra persona (por ejemplo, la mamá o el papá), borralo y escribí el otro mail.</p>
       ${a.email ? "" : '<p class="muted">El alumno no tiene mail cargado en su ficha.</p>'}
       ${auto ? `<p><button type="button" class="btn link gris" id="mr-hotmail">Abrir en Hotmail para enviarlo yo</button></p>` : '<p class="muted">Se abre Hotmail con el mensaje listo para que toques Enviar.</p>'}`,
     okText: auto ? "Enviar" : "Abrir en Hotmail",
