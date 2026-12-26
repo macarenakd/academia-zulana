@@ -132,6 +132,14 @@ input, select, textarea {
 }
 input:focus, select:focus, textarea:focus { outline: none; border-color: var(--bordo); box-shadow: 0 0 0 3px var(--bordo-soft); }
 .toolbar input, .toolbar select { width: auto; min-width: 200px; border-radius: 99px; }
+.filtro-curso { position: relative; }
+.filtro-curso input { min-width: 240px; }
+.sugerencias { position: absolute; top: calc(100% + 6px); left: 0; right: 0; min-width: 260px; z-index: 30; background: #fff; border: 1px solid var(--linea); border-radius: 14px; box-shadow: 0 10px 30px rgba(60, 55, 55, .18); padding: 6px; max-height: 320px; overflow-y: auto; }
+.sug { display: flex; justify-content: space-between; align-items: center; gap: 12px; width: 100%; text-align: left; background: none; border: 0; border-radius: 10px; padding: 10px 12px; font: inherit; font-size: 15px; color: var(--texto, #2b2626); cursor: pointer; min-height: 44px; }
+.sug:hover, .sug:first-child { background: var(--bordo-soft); }
+.sug span { font-size: 12px; color: var(--gris); white-space: nowrap; }
+.sug-vacia { padding: 12px; color: var(--gris); font-size: 14px; }
+.sub-titulo { font-size: 18px; margin: 22px 0 10px; }
 
 .form-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
 .form-grid .full { grid-column: 1 / -1; }
@@ -250,6 +258,8 @@ body { overflow-wrap: break-word; }
   .toolbar { display: grid; grid-template-columns: 1fr; gap: 10px; }
   .toolbar > * { width: 100%; }
   .toolbar input, .toolbar select { width: 100%; min-width: 0; }
+  .filtro-curso input { min-width: 0; }
+  .sugerencias { min-width: 0; }
 
   /* Botones e inputs: mínimo 44-48px de alto */
   .btn { min-height: 48px; padding: 12px 20px; font-size: 16px; display: inline-flex; align-items: center; justify-content: center; text-align: center; }
