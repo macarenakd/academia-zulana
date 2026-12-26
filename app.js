@@ -711,7 +711,7 @@ function tablaPagos(pagos, compacto) {
           <td>${periodLabel(p.periodo)}</td>
           ${compacto ? "" : `<td>${esc(p.metodo)}</td>`}
           <td class="num">${money(p.monto)}</td>
-          ${compacto ? "" : `<td class="actions"><button class="btn link gris" data-act="recibo" data-id="${p.id}">Recibo</button><button class="btn link danger" data-act="borrar-pago" data-id="${p.id}">Anular</button></td>`}
+          ${compacto ? "" : `<td class="actions"><button class="btn link gris" data-act="recibo" data-id="${p.id}">Recibo</button><button class="btn link gris" data-act="mail-recibo" data-id="${p.id}" title="${p.enviado ? `Enviado a ${esc(p.enviado.a)} el ${fmtDate(p.enviado.fecha)}` : "Enviar el recibo al mail del alumno"}">${p.enviado ? "Reenviar mail" : "Enviar mail"}</button><button class="btn link danger" data-act="borrar-pago" data-id="${p.id}">Anular</button></td>`}
         </tr>`;
       })
       .join("")}</tbody></table></div>`;
@@ -790,6 +790,7 @@ function cardFormularioOnline() {
         <li>Tocá <strong>Implementar → Nueva implementación</strong>. En tipo elegí <strong>Aplicación web</strong>. En “Ejecutar como” dejá <strong>Yo</strong> y en “Quién tiene acceso” elegí <strong>Cualquier usuario</strong>. Tocá <strong>Implementar</strong> y autorizá con tu cuenta de Google.</li>
         <li>Copiá la <strong>URL de la aplicación web</strong> (termina en <code>/exec</code>) y pegala acá abajo.</li>
       </ol>
+      <p class="muted"><strong>Recibos por mail:</strong> el mismo código envía los recibos desde tu cuenta de Google (hasta 100 por día, gratis). Si ya lo habías conectado antes, actualizalo una vez: pegá el código nuevo, tocá <strong>Implementar → Administrar implementaciones</strong>, el lápiz, en Versión elegí <strong>Nueva versión</strong> y <strong>Implementar</strong>. Google te va a pedir permiso para enviar mails: aceptalo. La URL no cambia.</p>
       <p class="muted">El código ya trae tu clave secreta. Sin esa clave, el script no devuelve ningún dato, y solo responde con las filas del nombre buscado.</p>
       <textarea id="cfg-script" rows="6" readonly>${esc(appsScript(cfg.formClave || ""))}</textarea>
       <div class="toolbar" style="margin-top:10px"><button class="btn ghost" data-act="copiar-script">Copiar código</button></div>
@@ -829,6 +830,20 @@ function doGet(e) {
     return (soloNumeros.length >= 6 && dni === soloNumeros) || palabras.every((w) => nombre.includes(w));
   }).reverse().slice(0, 15);
   return json({ rows: filas.map((f) => Object.fromEntries(titulos.map((t, i) => [t, f[i]]))) });
+}
+
+// Envío del recibo por mail desde tu cuenta de Google (botón "Enviar por mail" de la app)
+function doPost(e) {
+  let p = {};
+  try { p = JSON.parse(e.postData.contents); } catch (err) { return json({ error: "datos" }); }
+  if (p.clave !== CLAVE) return json({ error: "clave" });
+  if (p.accion !== "recibo") return json({ error: "accion" });
+  if (!/^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$/.test(p.para || "")) return json({ error: "mail" });
+  const opciones = { to: p.para, subject: p.asunto, htmlBody: p.html, name: p.remitente || "Academia Zulana" };
+  if (p.logo) opciones.inlineImages = { logo: Utilities.newBlob(Utilities.base64Decode(p.logo), "image/jpeg", "logo.jpg") };
+  if (p.pdf) opciones.attachments = [Utilities.newBlob(p.pdf, "text/html", "recibo.html").getAs("application/pdf").setName(p.archivo || "Recibo.pdf")];
+  MailApp.sendEmail(opciones);
+  return json({ ok: true, quedan: MailApp.getRemainingDailyQuota() });
 }
 
 function norm(s) {
@@ -909,6 +924,7 @@ const actions = {
     save(); render(); toast("Pago anulado");
   },
   recibo: ({ id }) => imprimirRecibo(id),
+  "mail-recibo": ({ id }) => enviarReciboMail(id),
   "exportar-csv": exportCSV,
   "guardar-config": () => {
     const d = Math.min(Math.max(Number($("#cfg-dia").value) || 10, 1), 28);
@@ -1347,7 +1363,28 @@ function formPago(pre = {}) {
       db.pagos.push(pago);
       save(); render();
       toast("Pago registrado");
-      setTimeout(() => confirm("Pago registrado. ¿Querés imprimir el recibo?") && imprimirRecibo(pago.id), 250);
+      setTimeout(() => opcionesRecibo(pago.id), 250);
+    },
+  });
+}
+
+// Después de cobrar: imprimir o mandar el recibo
+function opcionesRecibo(pagoId, volver) {
+  const { p, a } = datosRecibo(pagoId);
+  openModal({
+    title: "Pago registrado",
+    body: `<p>${esc(nombreAlumno(a))} · ${periodLabel(p.periodo)} · <strong>${money(p.monto)}</strong></p>
+      <div class="toolbar">
+        <button type="button" class="btn bordo" id="op-imprimir">Imprimir recibo</button>
+        <button type="button" class="btn ghost" id="op-mail">Enviar por mail${a.email ? ` a ${esc(a.email)}` : ""}</button>
+      </div>
+      ${a.email ? "" : '<p class="muted">El alumno no tiene mail cargado. Podés agregarlo desde su ficha.</p>'}`,
+    okText: "Listo",
+    onSubmit: () => { if (volver) setTimeout(volver, 50); },
+    onOpen: () => {
+      $("#modal-cancel").style.display = "none";
+      $("#op-imprimir").onclick = () => { $("#modal").close(); imprimirRecibo(pagoId); if (volver) setTimeout(volver, 50); };
+      $("#op-mail").onclick = () => { $("#modal").close(); enviarReciboMail(pagoId); if (volver) setTimeout(volver, 50); };
     },
   });
 }
@@ -1378,6 +1415,7 @@ function fichaAlumno(id) {
       const c = cursoById(i.cursoId);
       const cuotas = cuotasDeInscripcion(i);
       const pagoMat = db.pagos.filter((x) => x.inscripcionId === i.id && x.periodo === "matricula");
+      const pagosIns = db.pagos.filter((x) => x.inscripcionId === i.id).sort((x, y) => (x.periodo === "matricula" ? -1 : y.periodo === "matricula" ? 1 : y.fecha.localeCompare(x.fecha)));
       const aum = (i.aumentos || []).filter((x) => x.estado === "aplicado").sort((x, y) => cmpPeriod(x.desde, y.desde));
       const comienzo = sinComienzo(i) ? "Sin fecha todavía" : fmtDate(i.fechaInicio);
       return `<div class="card ins-card" style="padding:16px">
@@ -1395,6 +1433,10 @@ function fichaAlumno(id) {
           ${aum.length ? dato("Aumentos", aum.map((x) => `${periodLabel(x.desde)} +${pctFmt(x.pct)} → ${money(x.monto)}`).join(" · "), true) : ""}
           ${i.fechaFin ? dato(i.estado === "baja" ? "Fecha de baja" : "Fecha de fin", fmtDate(i.fechaFin)) : ""}
         </dl>
+        ${pagosIns.length ? `<details class="ficha-pagos"><summary>Pagos y recibos (${pagosIns.length})</summary>${pagosIns
+          .map((x) => `<div class="fp-fila"><span><strong>${periodLabel(x.periodo)}</strong> · ${fmtDate(x.fecha)} · ${money(x.monto)}${x.enviado ? ' <span class="badge ok">Mail enviado</span>' : ""}</span>
+            <span class="fp-btns"><button type="button" class="btn link gris" data-recibo-ficha="${x.id}">Recibo</button><button type="button" class="btn link gris" data-mail-ficha="${x.id}">${x.enviado ? "Reenviar mail" : "Enviar mail"}</button></span></div>`)
+          .join("")}</details>` : ""}
         ${cuotas.length ? `<div class="chips" style="margin-top:12px">${cuotas.map((q) => `<span class="badge ${q.estado === "pagada" ? "ok" : q.estado === "vencida" ? "danger" : "warn"}" title="${q.estado}">${periodLabel(q.periodo)}</span>`).join("")}</div>` : ""}
         <div class="toolbar ins-acciones">
           <button type="button" class="btn ghost sm" data-edit-ins="${i.id}">Editar inscripción</button>
@@ -1428,11 +1470,71 @@ function fichaAlumno(id) {
       form.querySelector("[data-editar-alumno]").onclick = () => { $("#modal").close(); formAlumno(a, () => fichaAlumno(id)); };
       form.querySelector("[data-inscribir-otro]").onclick = () => { $("#modal").close(); formInscripcion(id, true); };
       form.querySelectorAll("[data-reactivar]").forEach((b) => (b.onclick = () => setEstado(b.dataset.reactivar, "activa")));
+      form.querySelectorAll("[data-recibo-ficha]").forEach((b) => (b.onclick = () => { $("#modal").close(); imprimirRecibo(b.dataset.reciboFicha); setTimeout(() => fichaAlumno(id), 50); }));
+      form.querySelectorAll("[data-mail-ficha]").forEach((b) => (b.onclick = async () => { b.disabled = true; b.textContent = "Enviando…"; await enviarReciboMail(b.dataset.mailFicha); $("#modal").close(); fichaAlumno(id); }));
     },
   });
 }
 
 /* ---------------- Recibo ---------------- */
+// Datos de un recibo, para imprimirlo o mandarlo por mail
+function datosRecibo(pagoId) {
+  const p = db.pagos.find((x) => x.id === pagoId);
+  const ins = inscById(p.inscripcionId);
+  return { p, ins, a: alumnoById(ins.alumnoId), c: cursoById(ins.cursoId), nro: String(db.pagos.indexOf(p) + 1).padStart(5, "0") };
+}
+// Recibo con estilos en línea (los programas de mail no leen hojas de estilo)
+function reciboMailHTML(pagoId, conLogo) {
+  const { p, a, c, nro } = datosRecibo(pagoId);
+  const bordo = "#6e1423";
+  const td = "padding:10px 8px;border-bottom:1px solid #eee;font-size:14px";
+  return `<div style="font-family:Arial,Helvetica,sans-serif;color:#2b2627;max-width:620px;margin:0 auto">
+  <table style="width:100%;border-bottom:2px solid ${bordo};padding-bottom:10px"><tr>
+    <td>${conLogo ? '<img src="cid:logo" alt="Academia Zulana" style="width:170px">' : `<strong style="font-size:20px;color:${bordo}">${esc(db.config.academia || "ACADEMIA ZULANA")}</strong>`}</td>
+    <td style="text-align:right;color:${bordo}"><strong>Recibo N° ${nro}</strong><br>${fmtDate(p.fecha)}</td></tr></table>
+  <p style="font-size:15px;margin:22px 0">Hola ${esc(a.nombre)}, te enviamos el recibo de tu pago. Recibimos de <strong>${esc(a.nombre)} ${esc(a.apellido)}</strong>${a.dni ? ` (DNI ${esc(a.dni)})` : ""} la suma de <strong>${money(p.monto)}</strong>.</p>
+  <table style="width:100%;border-collapse:collapse">
+    <tr style="color:#8a8283;font-size:12px;text-transform:uppercase;text-align:left"><th style="padding:8px">Curso</th><th style="padding:8px">Concepto</th><th style="padding:8px">Medio</th><th style="padding:8px;text-align:right">Importe</th></tr>
+    <tr><td style="${td}">${esc(c?.nombre)}</td><td style="${td}">${periodLabel(p.periodo)}</td><td style="${td}">${esc(p.metodo)}</td><td style="${td};text-align:right">${money(p.monto)}</td></tr>
+  </table>
+  ${p.nota ? `<p style="color:#8a8283;font-size:13px">Obs.: ${esc(p.nota)}</p>` : ""}
+  ${p.recargo ? `<p style="color:#8a8283;font-size:13px">Incluye recargo por pago fuera de término: ${money(p.recargo)}.</p>` : ""}
+  <p style="font-size:20px;text-align:right;color:${bordo};margin:20px 0">Total: ${money(p.monto)}</p>
+  <p style="color:#8a8283;font-size:12px;border-top:1px solid #eee;padding-top:12px">Documento no válido como factura. ¡Gracias!<br>${esc(db.config.academia || "Academia Zulana")}</p>
+</div>`;
+}
+async function enviarReciboMail(pagoId) {
+  const { p, a, nro } = datosRecibo(pagoId);
+  const para = String(a.email || "").trim();
+  if (!para) return toast("El alumno no tiene mail cargado. Agregalo en Editar datos personales.");
+  const asunto = `Recibo N° ${nro} · ${periodLabel(p.periodo)} · ${db.config.academia || "Academia Zulana"}`;
+  const cfg = db.config;
+  if (!cfg.formUrl || !cfg.formClave) {
+    // Sin conexión con Google: se abre el programa de mail con el texto armado
+    const texto = `Hola ${a.nombre}, te enviamos el recibo de tu pago.\n\nRecibo N° ${nro} del ${fmtDate(p.fecha)}\nConcepto: ${periodLabel(p.periodo)}\nMedio: ${p.metodo}\nTotal: ${money(p.monto)}${p.recargo ? `\n(Incluye recargo por pago fuera de término: ${money(p.recargo)})` : ""}\n\n¡Gracias!`;
+    location.href = `mailto:${encodeURIComponent(para)}?subject=${encodeURIComponent(asunto)}&body=${encodeURIComponent(texto)}`;
+    toast("Para que se envíe solo, conectá Google en Ajustes → Formulario online");
+    return;
+  }
+  toast(`Enviando recibo a ${para}…`);
+  try {
+    const r = await fetch(cfg.formUrl, {
+      method: "POST",
+      body: JSON.stringify({ clave: cfg.formClave, accion: "recibo", para, asunto, remitente: cfg.academia || "Academia Zulana", html: reciboMailHTML(pagoId, true), pdf: reciboMailHTML(pagoId, false), archivo: `Recibo-${nro}.pdf`, logo: LOGO_SRC.split(",")[1] }),
+    });
+    let data;
+    try { data = await r.json(); } catch { data = { error: "accion" }; }
+    if (data.error === "accion") throw new Error("Falta actualizar el código en Google: entrá a Ajustes → Formulario online y seguí los pasos de “Actualizar el código”.");
+    if (data.error === "clave") throw new Error("La clave no coincide con la del código de Google.");
+    if (data.error === "mail") throw new Error(`El mail “${para}” no parece válido.`);
+    if (data.error) throw new Error(data.error);
+    p.enviado = { a: para, fecha: today() };
+    save(); render();
+    toast(`Recibo enviado a ${para}`);
+  } catch (e) {
+    alert(`No se pudo enviar el recibo. ${e.message || ""}`);
+  }
+}
 function imprimirRecibo(pagoId) {
   const p = db.pagos.find((x) => x.id === pagoId);
   const ins = inscById(p.inscripcionId);
