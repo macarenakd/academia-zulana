@@ -731,6 +731,9 @@ function viewAjustes() {
       <div class="field"><label>Por cada mes atrasado (se suma al terminar cada mes)</label><input type="number" id="cfg-r3" min="0" step="1" value="${recargos().r3}"></div>
       <div class="field"><label>Aplicar recargos desde la cuota de</label><input type="month" id="cfg-rdesde" value="${esc(db.config.recargosDesde || thisPeriod())}"></div>
       <p class="muted">Se suman solos a la cuota que no se pagó a tiempo. Las cuotas anteriores a ese mes no tienen recargo. La matrícula tampoco.</p>
+      <h3 class="form-sub">Mail de la academia</h3>
+      <div class="field"><label>Mail donde la academia recibe respuestas (por ejemplo, el Hotmail)</label><input type="email" id="cfg-mail" value="${esc(db.config.mailAcademia || "")}" placeholder="academia@hotmail.com"></div>
+      <p class="muted">Aparece al pie de los recibos y, si un alumno responde el mail, la respuesta llega acá.</p>
       <p><button class="btn bordo" data-act="guardar-config">Guardar</button></p>
     </div>
     <div class="card">
@@ -840,6 +843,7 @@ function doPost(e) {
   if (p.accion !== "recibo") return json({ error: "accion" });
   if (!/^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$/.test(p.para || "")) return json({ error: "mail" });
   const opciones = { to: p.para, subject: p.asunto, htmlBody: p.html, name: p.remitente || "Academia Zulana" };
+  if (p.responder) opciones.replyTo = p.responder; // las respuestas del alumno llegan al mail de la academia
   if (p.logo) opciones.inlineImages = { logo: Utilities.newBlob(Utilities.base64Decode(p.logo), "image/jpeg", "logo.jpg") };
   if (p.pdf) opciones.attachments = [Utilities.newBlob(p.pdf, "text/html", "recibo.html").getAs("application/pdf").setName(p.archivo || "Recibo.pdf")];
   MailApp.sendEmail(opciones);
@@ -924,12 +928,13 @@ const actions = {
     save(); render(); toast("Pago anulado");
   },
   recibo: ({ id }) => imprimirRecibo(id),
-  "mail-recibo": ({ id }) => enviarReciboMail(id),
+  "mail-recibo": ({ id }) => pedirMailRecibo(id),
   "exportar-csv": exportCSV,
   "guardar-config": () => {
     const d = Math.min(Math.max(Number($("#cfg-dia").value) || 10, 1), 28);
     db.config.diaVencimiento = d;
     db.config.recargosDesde = $("#cfg-rdesde").value || thisPeriod();
+    db.config.mailAcademia = ($("#cfg-mail").value || "").trim();
     db.config.recargos = { r1: Math.max(Number($("#cfg-r1").value) || 0, 0), r2: Math.max(Number($("#cfg-r2").value) || 0, 0), r3: Math.max(Number($("#cfg-r3").value) || 0, 0) };
     save(); render(); toast("Ajustes guardados");
   },
@@ -984,12 +989,12 @@ const actions = {
   backup: () => download(`zulana-backup-${today()}.json`, JSON.stringify(db, null, 2), "application/json"),
   demo: () => {
     if (db.alumnos.length && !confirm("Esto reemplaza los datos actuales por datos de ejemplo. ¿Continuar?")) return;
-    const keep = { formUrl: db.config.formUrl, formClave: db.config.formClave, ipc: db.config.ipc, redondeo: db.config.redondeo, msgAumento: db.config.msgAumento, recargos: db.config.recargos, recargosDesde: db.config.recargosDesde };
+    const keep = { formUrl: db.config.formUrl, formClave: db.config.formClave, ipc: db.config.ipc, redondeo: db.config.redondeo, msgAumento: db.config.msgAumento, recargos: db.config.recargos, recargosDesde: db.config.recargosDesde, mailAcademia: db.config.mailAcademia };
     db = demoData(); Object.assign(db.config, keep); save(); go("panel"); toast("Datos de ejemplo cargados");
   },
   reset: () => {
     if (!confirm("¿Borrar TODOS los datos? Esta acción no se puede deshacer.")) return;
-    const keep = { formUrl: db.config.formUrl, formClave: db.config.formClave, ipc: db.config.ipc, redondeo: db.config.redondeo, msgAumento: db.config.msgAumento, recargos: db.config.recargos, recargosDesde: db.config.recargosDesde };
+    const keep = { formUrl: db.config.formUrl, formClave: db.config.formClave, ipc: db.config.ipc, redondeo: db.config.redondeo, msgAumento: db.config.msgAumento, recargos: db.config.recargos, recargosDesde: db.config.recargosDesde, mailAcademia: db.config.mailAcademia };
     db = defaultData(); Object.assign(db.config, keep); save(); go("panel"); toast("Datos borrados");
   },
 };
@@ -1376,15 +1381,14 @@ function opcionesRecibo(pagoId, volver) {
     body: `<p>${esc(nombreAlumno(a))} · ${periodLabel(p.periodo)} · <strong>${money(p.monto)}</strong></p>
       <div class="toolbar">
         <button type="button" class="btn bordo" id="op-imprimir">Imprimir recibo</button>
-        <button type="button" class="btn ghost" id="op-mail">Enviar por mail${a.email ? ` a ${esc(a.email)}` : ""}</button>
-      </div>
-      ${a.email ? "" : '<p class="muted">El alumno no tiene mail cargado. Podés agregarlo desde su ficha.</p>'}`,
+        <button type="button" class="btn ghost" id="op-mail">Enviar por mail</button>
+      </div>`,
     okText: "Listo",
     onSubmit: () => { if (volver) setTimeout(volver, 50); },
     onOpen: () => {
       $("#modal-cancel").style.display = "none";
       $("#op-imprimir").onclick = () => { $("#modal").close(); imprimirRecibo(pagoId); if (volver) setTimeout(volver, 50); };
-      $("#op-mail").onclick = () => { $("#modal").close(); enviarReciboMail(pagoId); if (volver) setTimeout(volver, 50); };
+      $("#op-mail").onclick = () => { $("#modal").close(); setTimeout(() => pedirMailRecibo(pagoId, volver), 50); };
     },
   });
 }
@@ -1471,7 +1475,7 @@ function fichaAlumno(id) {
       form.querySelector("[data-inscribir-otro]").onclick = () => { $("#modal").close(); formInscripcion(id, true); };
       form.querySelectorAll("[data-reactivar]").forEach((b) => (b.onclick = () => setEstado(b.dataset.reactivar, "activa")));
       form.querySelectorAll("[data-recibo-ficha]").forEach((b) => (b.onclick = () => { $("#modal").close(); imprimirRecibo(b.dataset.reciboFicha); setTimeout(() => fichaAlumno(id), 50); }));
-      form.querySelectorAll("[data-mail-ficha]").forEach((b) => (b.onclick = async () => { b.disabled = true; b.textContent = "Enviando…"; await enviarReciboMail(b.dataset.mailFicha); $("#modal").close(); fichaAlumno(id); }));
+      form.querySelectorAll("[data-mail-ficha]").forEach((b) => (b.onclick = () => { $("#modal").close(); setTimeout(() => pedirMailRecibo(b.dataset.mailFicha, () => fichaAlumno(id)), 50); }));
     },
   });
 }
@@ -1500,31 +1504,63 @@ function reciboMailHTML(pagoId, conLogo) {
   ${p.nota ? `<p style="color:#8a8283;font-size:13px">Obs.: ${esc(p.nota)}</p>` : ""}
   ${p.recargo ? `<p style="color:#8a8283;font-size:13px">Incluye recargo por pago fuera de término: ${money(p.recargo)}.</p>` : ""}
   <p style="font-size:20px;text-align:right;color:${bordo};margin:20px 0">Total: ${money(p.monto)}</p>
-  <p style="color:#8a8283;font-size:12px;border-top:1px solid #eee;padding-top:12px">Documento no válido como factura. ¡Gracias!<br>${esc(db.config.academia || "Academia Zulana")}</p>
+  <p style="color:#8a8283;font-size:12px;border-top:1px solid #eee;padding-top:12px">Documento no válido como factura. ¡Gracias!<br>${esc(db.config.academia || "Academia Zulana")}${db.config.mailAcademia ? ` · ${esc(db.config.mailAcademia)}` : ""}</p>
 </div>`;
 }
-async function enviarReciboMail(pagoId) {
-  const { p, a, nro } = datosRecibo(pagoId);
-  const para = String(a.email || "").trim();
-  if (!para) return toast("El alumno no tiene mail cargado. Agregalo en Editar datos personales.");
-  const asunto = `Recibo N° ${nro} · ${periodLabel(p.periodo)} · ${db.config.academia || "Academia Zulana"}`;
+// Texto simple del recibo (para abrirlo en Hotmail / Outlook)
+function reciboTexto(pagoId) {
+  const { p, a, c, nro } = datosRecibo(pagoId);
+  return `Hola ${a.nombre}, te enviamos el recibo de tu pago.\n\nRecibo N° ${nro} del ${fmtDate(p.fecha)}\nAlumno: ${a.nombre} ${a.apellido}${a.dni ? ` (DNI ${a.dni})` : ""}\nCurso: ${c?.nombre || ""}\nConcepto: ${periodLabel(p.periodo)}\nMedio de pago: ${p.metodo}\nTotal: ${money(p.monto)}${p.recargo ? `\n(Incluye recargo por pago fuera de término: ${money(p.recargo)})` : ""}\n\nDocumento no válido como factura. ¡Gracias!\n${db.config.academia || "Academia Zulana"}`;
+}
+const asuntoRecibo = (pagoId) => { const { p, nro } = datosRecibo(pagoId); return `Recibo N° ${nro} · ${periodLabel(p.periodo)} · ${db.config.academia || "Academia Zulana"}`; };
+const mailValido = (m) => /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(m);
+function abrirEnHotmail(pagoId, para) {
+  const url = `https://outlook.live.com/mail/0/deeplink/compose?to=${encodeURIComponent(para)}&subject=${encodeURIComponent(asuntoRecibo(pagoId))}&body=${encodeURIComponent(reciboTexto(pagoId))}`;
+  window.open(url, "_blank", "noopener");
+  const { p } = datosRecibo(pagoId);
+  p.enviado = { a: para, fecha: today(), via: "hotmail" };
+  save(); render();
+}
+// Ventana para elegir a qué mail se manda (el del alumno u otro, por ejemplo el de la mamá)
+function pedirMailRecibo(pagoId, volver) {
+  const { p, a } = datosRecibo(pagoId);
+  const auto = !!(db.config.formUrl && db.config.formClave);
+  openModal({
+    title: "Enviar recibo por mail",
+    body: `<p>${esc(nombreAlumno(a))} · ${periodLabel(p.periodo)} · <strong>${money(p.monto)}</strong></p>
+      ${field("Enviar a *", `<input name="para" id="mr-para" type="email" required value="${esc(a.email || "")}" placeholder="mail@ejemplo.com" autocomplete="off">`, true)}
+      <p class="muted">Viene cargado el mail del alumno. Si el recibo tiene que ir a otra persona (por ejemplo, la mamá o el papá), borralo y escribí el otro mail.</p>
+      ${a.email ? "" : '<p class="muted">El alumno no tiene mail cargado en su ficha.</p>'}
+      ${auto ? `<p><button type="button" class="btn link gris" id="mr-hotmail">Abrir en Hotmail para enviarlo yo</button></p>` : '<p class="muted">Se abre Hotmail con el mensaje listo para que toques Enviar.</p>'}`,
+    okText: auto ? "Enviar" : "Abrir en Hotmail",
+    onSubmit: (d) => {
+      const para = d.para.trim();
+      if (!mailValido(para)) { alert("Revisá el mail: no parece válido."); return false; }
+      if (auto) enviarReciboMail(pagoId, para).then(() => volver && volver());
+      else { abrirEnHotmail(pagoId, para); if (volver) setTimeout(volver, 50); }
+    },
+    onOpen: () => {
+      const b = $("#mr-hotmail");
+      if (b) b.onclick = () => {
+        const para = $("#mr-para").value.trim();
+        if (!mailValido(para)) return alert("Revisá el mail: no parece válido.");
+        $("#modal").close(); abrirEnHotmail(pagoId, para); if (volver) setTimeout(volver, 50);
+      };
+    },
+  });
+}
+async function enviarReciboMail(pagoId, para) {
+  const { p, nro } = datosRecibo(pagoId);
   const cfg = db.config;
-  if (!cfg.formUrl || !cfg.formClave) {
-    // Sin conexión con Google: se abre el programa de mail con el texto armado
-    const texto = `Hola ${a.nombre}, te enviamos el recibo de tu pago.\n\nRecibo N° ${nro} del ${fmtDate(p.fecha)}\nConcepto: ${periodLabel(p.periodo)}\nMedio: ${p.metodo}\nTotal: ${money(p.monto)}${p.recargo ? `\n(Incluye recargo por pago fuera de término: ${money(p.recargo)})` : ""}\n\n¡Gracias!`;
-    location.href = `mailto:${encodeURIComponent(para)}?subject=${encodeURIComponent(asunto)}&body=${encodeURIComponent(texto)}`;
-    toast("Para que se envíe solo, conectá Google en Ajustes → Formulario online");
-    return;
-  }
   toast(`Enviando recibo a ${para}…`);
   try {
     const r = await fetch(cfg.formUrl, {
       method: "POST",
-      body: JSON.stringify({ clave: cfg.formClave, accion: "recibo", para, asunto, remitente: cfg.academia || "Academia Zulana", html: reciboMailHTML(pagoId, true), pdf: reciboMailHTML(pagoId, false), archivo: `Recibo-${nro}.pdf`, logo: LOGO_SRC.split(",")[1] }),
+      body: JSON.stringify({ clave: cfg.formClave, accion: "recibo", para, asunto: asuntoRecibo(pagoId), remitente: cfg.academia || "Academia Zulana", responder: cfg.mailAcademia || "", html: reciboMailHTML(pagoId, true), pdf: reciboMailHTML(pagoId, false), archivo: `Recibo-${nro}.pdf`, logo: LOGO_SRC.split(",")[1] }),
     });
     let data;
     try { data = await r.json(); } catch { data = { error: "accion" }; }
-    if (data.error === "accion") throw new Error("Falta actualizar el código en Google: entrá a Ajustes → Formulario online y seguí los pasos de “Actualizar el código”.");
+    if (data.error === "accion") throw new Error("Falta actualizar el código en Google: entrá a Ajustes → Formulario online y seguí los pasos de “Recibos por mail”.");
     if (data.error === "clave") throw new Error("La clave no coincide con la del código de Google.");
     if (data.error === "mail") throw new Error(`El mail “${para}” no parece válido.`);
     if (data.error) throw new Error(data.error);
@@ -1532,7 +1568,7 @@ async function enviarReciboMail(pagoId) {
     save(); render();
     toast(`Recibo enviado a ${para}`);
   } catch (e) {
-    alert(`No se pudo enviar el recibo. ${e.message || ""}`);
+    if (confirm(`No se pudo enviar el recibo solo. ${e.message || ""}\n\n¿Querés abrirlo en Hotmail para enviarlo vos?`)) abrirEnHotmail(pagoId, para);
   }
 }
 function imprimirRecibo(pagoId) {
@@ -1607,7 +1643,7 @@ function demoData() {
   ].map((c) => ({ id: uid(), ...c }));
   d.cursos = cursos;
   const nombres = [["Valentina", "Gómez"], ["Lucía", "Fernández"], ["Martín", "Rodríguez"], ["Camila", "López"], ["Sofía", "Martínez"], ["Joaquín", "Pérez"], ["Florencia", "Díaz"], ["Agustina", "Romero"]];
-  d.alumnos = nombres.map(([n, a], k) => ({ id: uid(), nombre: n, apellido: a, dni: String(40100200 + k * 1371), telefono: `11 5${k}23-45${k}${k}`, email: `${n.toLowerCase()}.${a.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "")}@mail.com`, fechaAlta: today(), notas: "" }));
+  d.alumnos = nombres.map(([n, a], k) => ({ id: uid(), nombre: n, apellido: a, dni: String(40100200 + k * 1371), telefono: `11 5${k}23-45${k}${k}`, email: `${n.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "")}.${a.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "")}@mail.com`, fechaAlta: today(), notas: "" }));
   const asign = [0, 0, 2, 1, 0, 2, 3, 1];
   const metodos = ["Efectivo", "Transferencia", "Mercado Pago"];
   d.alumnos.forEach((a, k) => {
