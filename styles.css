@@ -144,6 +144,7 @@ input:focus, select:focus, textarea:focus { outline: none; border-color: var(--b
 .toolbar #f-alumnos { min-width: 140px; }
 .course-card.inactivo { opacity: .7; }
 .esquina-estado { float: right; margin: 0 0 8px 12px; }
+.nota-recargo { font-size: 11px; white-space: nowrap; font-weight: 400; }
 .sub-titulo { font-size: 18px; margin: 22px 0 10px; }
 
 .form-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
