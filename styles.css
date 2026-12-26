@@ -145,6 +145,13 @@ input:focus, select:focus, textarea:focus { outline: none; border-color: var(--b
 .course-card.inactivo { opacity: .7; }
 .esquina-estado { float: right; margin: 0 0 8px 12px; }
 .nota-recargo { font-size: 11px; white-space: nowrap; font-weight: 400; }
+.detalle-recargo { background: #faf6f2; border: 1px solid var(--linea); border-radius: 12px; padding: 12px 14px; }
+.detalle-recargo .dr-titulo { margin: 0 0 8px; font-weight: 600; color: var(--bordo); }
+.dr-tabla { font-size: 14px; }
+.dr-fila { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; padding: 6px 0; border-bottom: 1px dashed #e6dcd6; }
+.dr-fila .num { white-space: nowrap; }
+.dr-total { font-weight: 600; border-bottom: 0; padding-top: 9px; }
+.dr-regla { font-size: 12px; margin: 10px 0 0; }
 .sub-titulo { font-size: 18px; margin: 22px 0 10px; }
 
 .form-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }

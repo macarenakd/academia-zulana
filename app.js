@@ -186,15 +186,6 @@ function recargoEn(periodo, fecha) {
   return atrasados * (Number(r.r3) || 0) + tramo;
 }
 const mesesEntre = (desde, hasta) => (Number(hasta.slice(0, 4)) - Number(desde.slice(0, 4))) * 12 + Number(hasta.slice(5, 7)) - Number(desde.slice(5, 7));
-const tramoRecargo = (periodo, fecha) => {
-  const r = recargos();
-  const n = mesesEntre(periodo, fecha.slice(0, 7));
-  const dia = Number(fecha.slice(8, 10));
-  const partes = [];
-  if (n > 0) partes.push(`${n} ${n === 1 ? "mes atrasado" : "meses atrasados"} (${money(n * r.r3)})`);
-  if (dia > (Number(db.config.diaVencimiento) || 10)) partes.push(dia <= 20 ? `pago del ${(Number(db.config.diaVencimiento) || 10) + 1} al 20 (${money(r.r1)})` : `pago del 21 a fin de mes (${money(r.r2)})`);
-  return `por ${partes.join(" + ")}`;
-};
 // El recargo queda fijo el día en que se completa el pago; si todavía se debe, se calcula a la fecha indicada.
 function recargoCuota(periodo, monto, pagos, alDia) {
   let acum = 0;
@@ -204,6 +195,27 @@ function recargoCuota(periodo, monto, pagos, alDia) {
     if (acum >= monto + r) return r;
   }
   return recargoEn(periodo, alDia);
+}
+// Explicación línea por línea del recargo, para poder contársela al alumno
+function detalleRecargo(ins, periodo, fecha) {
+  const r = recargos();
+  const dv = Number(db.config.diaVencimiento) || 10;
+  const { monto, recargo, saldo } = saldoAl(ins, periodo, fecha);
+  const pagado = db.pagos.filter((x) => x.inscripcionId === ins.id && x.periodo === periodo).reduce((s, x) => s + Number(x.monto), 0);
+  const mesPago = fecha.slice(0, 7);
+  const dia = Number(fecha.slice(8, 10));
+  const lineas = [[`Cuota de ${periodLabel(periodo)}`, monto]];
+  if (recargo) {
+    for (let m = periodo; cmpPeriod(m, mesPago) < 0; m = addMonths(m, 1))
+      lineas.push([`Recargo por mes atrasado: ${periodLabel(m)} terminó sin pagar la cuota`, Number(r.r3) || 0]);
+    if (dia > dv)
+      lineas.push([dia <= 20 ? `Recargo por pagar el ${fmtDate(fecha)}, entre el ${dv + 1} y el 20 de ${periodLabel(mesPago)}` : `Recargo por pagar el ${fmtDate(fecha)}, entre el 21 y el último día de ${periodLabel(mesPago)}`, dia <= 20 ? Number(r.r1) || 0 : Number(r.r2) || 0]);
+  }
+  if (pagado) lineas.push(["Ya pagado a cuenta", -pagado]);
+  return `<p class="dr-titulo">Por qué se cobra ${money(saldo)}</p>
+    <div class="dr-tabla">${lineas.map(([t, v]) => `<div class="dr-fila"><span>${esc(t)}</span><span class="num">${v < 0 ? "− " + money(-v) : money(v)}</span></div>`).join("")}
+    <div class="dr-fila dr-total"><span>Total a pagar</span><span class="num">${money(saldo)}</span></div></div>
+    <p class="muted dr-regla">La cuota vence el ${dv} de cada mes. Si se paga del ${dv + 1} al 20 se suman ${money(r.r1)}; del 21 a fin de mes, ${money(r.r2)}. Por cada mes que termina sin pagar la cuota se suman ${money(r.r3)}, y en el mes en que se paga vuelve a correr el recargo según el día.</p>`;
 }
 // Lo que falta pagar de una cuota mensual si se paga en la fecha indicada
 function saldoAl(ins, periodo, fecha) {
@@ -1283,7 +1295,7 @@ function formPago(pre = {}) {
       ${field("Concepto *", `<select name="periodo" id="pg-periodo" required></select>`)}
       ${field("Monto *", `<input name="monto" id="pg-monto" type="number" min="1" required>`)}
       ${field("Fecha de pago *", `<input name="fecha" id="pg-fecha" type="date" required value="${today()}">`)}
-      <p class="muted full" id="pg-recargo" hidden></p>
+      <div class="full detalle-recargo" id="pg-recargo" hidden></div>
       ${field("Medio de pago *", `<select name="metodo"><option>Efectivo</option><option>Transferencia</option><option>Mercado Pago</option><option>Tarjeta de débito</option><option>Tarjeta de crédito</option></select>`)}
       ${field("Observaciones", `<input name="nota">`, true)}
     </div>`,
@@ -1319,7 +1331,7 @@ function formPago(pre = {}) {
         const h = $("#pg-recargo");
         const r = per && per !== "matricula" ? saldoAl(ins, per, fecha) : null;
         h.hidden = !(r && r.recargo && r.saldo);
-        if (!h.hidden) h.textContent = `Incluye recargo de ${money(r.recargo)} ${tramoRecargo(per, fecha)} (cuota ${money(r.monto)} + recargo ${money(r.recargo)}).`;
+        if (!h.hidden) h.innerHTML = detalleRecargo(ins, per, fecha);
       };
       $("#pg-ins").onchange = () => fillPeriodos(false);
       $("#pg-fecha").onchange = () => fillPeriodos(false);
