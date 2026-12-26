@@ -16,7 +16,7 @@ const defaultData = () => ({
 let db = load();
 if (!db.config.formClave) { db.config.formClave = [...crypto.getRandomValues(new Uint8Array(12))].map((b) => b.toString(16).padStart(2, "0")).join(""); save(); }
 let currentView = "panel";
-const ui = { alumnosQ: "", pagosMes: "", cuotasFiltro: "todas", cuotasQ: "", cuotasCursoQ: "", cuotasCursoId: "", cuotasCursoAbierto: false };
+const ui = { alumnosQ: "", pagosMes: "", cuotasFiltro: "todas", cuotasQ: "", cuotasCursoQ: "", cuotasCursoId: "", cuotasCursoAbierto: false, alumnosEstado: "activos" };
 
 /* ---------------- Persistencia ---------------- */
 function load() {
@@ -60,8 +60,13 @@ const insLabel = (i) => {
   if (!c) return "?";
   return esLibre(c) ? `${c.nombre}${i.horario ? ` — ${i.horario}` : ""}` : cursoLabel(c);
 };
+// Etiqueta activo / inactivo de cursos y alumnos (lo que no tiene la marca cuenta como activo)
+const esActivo = (x) => x?.activo !== false;
+const etiquetaActivo = (x) => (esActivo(x) ? '<span class="badge ok etiqueta-estado">Activo</span>' : '<span class="badge muted etiqueta-estado">Inactivo</span>');
+const campoActivo = (x, ayuda) => field("Estado", `<select name="activo"><option value="si" ${esActivo(x) ? "selected" : ""}>Activo</option><option value="no" ${!esActivo(x) ? "selected" : ""}>Inactivo</option></select>${ayuda ? `<p class="muted" style="margin:6px 0 0">${ayuda}</p>` : ""}`);
+// Para inscribir solo se ofrecen los cursos activos
 const cursosOptions = (vacio) => (vacio ? `<option value="">${vacio}</option>` : "") +
-  [...db.cursos].sort((x, y) => cursoLabel(x).localeCompare(cursoLabel(y))).map((c) => `<option value="${c.id}">${esc(cursoLabel(c))}</option>`).join("");
+  db.cursos.filter(esActivo).sort((x, y) => cursoLabel(x).localeCompare(cursoLabel(y))).map((c) => `<option value="${c.id}">${esc(cursoLabel(c))}</option>`).join("");
 // Campo "horario elegido" que aparece solo si el curso elegido tiene horario libre
 const campoHorario = (id, valor = "") => `<div class="field full" id="${id}" hidden><label>Horario elegido por el alumno (opcional)</label>
   <input name="horario" value="${esc(valor)}" placeholder="Ej: Lunes y miércoles de 9 a 15 h"><p class="muted" style="margin:6px 0 0">Este curso no tiene horario fijo. Si todavía no lo eligió, dejalo vacío y completalo después desde su ficha.</p></div>`;
@@ -430,7 +435,9 @@ function viewPanel() {
 
 function viewAlumnos() {
   const q = ui.alumnosQ.toLowerCase();
+  const est = ui.alumnosEstado;
   const lista = db.alumnos
+    .filter((a) => est === "todos" || (est === "inactivos" ? !esActivo(a) : esActivo(a)))
     .filter((a) => !q || `${a.nombre} ${a.apellido} ${a.dni} ${a.telefono}`.toLowerCase().includes(q))
     .sort((a, b) => nombreAlumno(a).localeCompare(nombreAlumno(b)));
   return `
@@ -438,6 +445,7 @@ function viewAlumnos() {
     <h1>Alumnos</h1>
     <div class="toolbar">
       <input type="search" id="q-alumnos" placeholder="Buscar por nombre, DNI o teléfono" value="${esc(ui.alumnosQ)}">
+      <select id="f-alumnos">${[["activos", "Activos"], ["inactivos", "Inactivos"], ["todos", "Todos"]].map(([v, t]) => `<option value="${v}" ${ui.alumnosEstado === v ? "selected" : ""}>${t}</option>`).join("")}</select>
       <button class="btn bordo" data-act="nuevo-alumno">+ Nuevo alumno</button>
     </div>
   </div>
@@ -452,7 +460,7 @@ function viewAlumnos() {
                 const ins = db.inscripciones.filter((i) => i.alumnoId === a.id);
                 const deuda = deudaAlumno(a.id);
                 return `<tr>
-                  <td><strong>${esc(nombreAlumno(a))}</strong><div class="muted">${esc(a.email)}</div></td>
+                  <td><strong>${esc(nombreAlumno(a))}</strong>${esActivo(a) ? "" : ' <span class="badge muted">Inactivo</span>'}<div class="muted">${esc(a.email)}</div></td>
                   <td>${esc(a.dni)}</td>
                   <td>${esc(a.telefono)}</td>
                   <td><div class="chips">${
@@ -469,7 +477,7 @@ function viewAlumnos() {
                 </tr>`;
               })
               .join("")
-          : `<tr><td colspan="6" class="empty">${db.alumnos.length ? "Sin resultados." : "Todavía no hay alumnos cargados."}</td></tr>`
+          : `<tr><td colspan="6" class="empty">${db.alumnos.length ? (est === "activos" && !q ? "No hay alumnos activos." : "Sin resultados.") : "Todavía no hay alumnos cargados."}</td></tr>`
       }
       </tbody>
     </table>
@@ -484,10 +492,11 @@ function viewCursos() {
   </div>
   ${
     db.cursos.length
-      ? `<div class="kpis">${db.cursos
+      ? `<div class="kpis">${[...db.cursos].sort((x, y) => esActivo(y) - esActivo(x))
           .map((c) => {
             const act = db.inscripciones.filter((i) => i.cursoId === c.id && i.estado === "activa").length;
-            return `<div class="card course-card">
+            return `<div class="card course-card ${esActivo(c) ? "" : "inactivo"}">
+              ${etiquetaActivo(c)}
               <h2>${esc(c.nombre)}</h2>
               <div class="price">${money(c.cuotaMensual)} <span class="muted">/ mes</span></div>
               <p class="muted">${esc(c.duracionMeses)} ${Number(c.duracionMeses) === 1 ? "mes" : "meses"} · Matrícula ${money(c.matricula)}${c.horario ? ` · ${esc(c.horario)}` : ""}</p>
@@ -506,12 +515,12 @@ function viewCursos() {
 function cursosFiltroCuotas() {
   if (ui.cuotasCursoId) return db.cursos.filter((c) => c.id === ui.cuotasCursoId);
   const q = norm(ui.cuotasCursoQ);
-  return q ? db.cursos.filter((c) => norm(cursoLabel(c)).includes(q)) : null;
+  return q ? db.cursos.filter((c) => esActivo(c) && norm(cursoLabel(c)).includes(q)) : null;
 }
 function sugerenciasCurso() {
   if (!ui.cuotasCursoAbierto || ui.cuotasCursoId) return "";
   const q = norm(ui.cuotasCursoQ);
-  const lista = [...db.cursos].filter((c) => !q || norm(cursoLabel(c)).includes(q)).sort((x, y) => cursoLabel(x).localeCompare(cursoLabel(y)));
+  const lista = db.cursos.filter(esActivo).filter((c) => !q || norm(cursoLabel(c)).includes(q)).sort((x, y) => cursoLabel(x).localeCompare(cursoLabel(y)));
   if (!lista.length) return `<div class="sugerencias"><div class="sug-vacia">Ningún curso coincide</div></div>`;
   return `<div class="sugerencias" role="listbox">${lista
     .map((c) => {
@@ -793,6 +802,8 @@ function bind() {
       render();
     })
   );
+  const fa = $("#f-alumnos");
+  if (fa) fa.onchange = (e) => { ui.alumnosEstado = e.target.value; render(); };
   const fc = $("#f-cuotas");
   if (fc) fc.onchange = (e) => { ui.cuotasFiltro = e.target.value; render(); };
   const fp = $("#f-pagos");
@@ -915,6 +926,7 @@ function formAlumno(a = null, despues = null) {
         <button type="button" class="btn ghost online-btn" id="al-online">Completar con formulario online</button>
         <div id="al-online-res" class="online-res"></div>
       </div>` : ""}
+      ${campoActivo(a, "Inactivo: ya terminó o dejó. No aparece en la lista de Alumnos salvo que elijas ver Inactivos o Todos.")}
       ${field("DNI", `<input name="dni" inputmode="numeric" value="${esc(a?.dni)}">`)}
       ${field("Fecha de nacimiento", `<input name="fechaNacimiento" type="date" value="${esc(a?.fechaNacimiento)}">`)}
       ${field("Nacionalidad", `<input name="nacionalidad" value="${esc(a?.nacionalidad)}">`)}
@@ -952,6 +964,7 @@ function formAlumno(a = null, despues = null) {
     },
     onSubmit: (d) => {
       const { cursoId, horario, fechaInicio, fechaInscripcion, cuotaMensual, matricula, medioMatricula, ...datos } = d;
+      datos.activo = datos.activo !== "no";
       if (a) { Object.assign(a, datos); save(); render(); toast("Alumno actualizado"); if (despues) setTimeout(despues, 50); return; }
       const dniLimpio = String(datos.dni || "").replace(/\D/g, "");
       if (dniLimpio && db.alumnos.some((x) => String(x.dni || "").replace(/\D/g, "") === dniLimpio)) {
@@ -1078,6 +1091,7 @@ function formCurso(c = null) {
       <div class="field" id="cu-hor"><label>Días y horario</label><input name="horario" value="${esc(c?.horario)}" placeholder="Ej: Martes 17 h"></div>
       <p class="muted full" id="cu-libre-hint" hidden>Cada alumno tiene su propio horario: se completa al inscribirlo y se puede cambiar desde su ficha.</p>
       ${field("Descripción", `<textarea name="descripcion" rows="2">${esc(c?.descripcion)}</textarea>`, true)}
+      ${campoActivo(c, "Pasalo a Inactivo cuando el curso terminó y están cobradas todas las cuotas. Los cursos inactivos no aparecen para inscribir ni en el filtro de Cuotas.")}
     </div>`,
     onOpen: () => {
       const t = $("#cu-tipo");
@@ -1086,6 +1100,14 @@ function formCurso(c = null) {
     },
     onSubmit: (d) => {
       if (d.tipoHorario === "libre") d.horario = "";
+      d.activo = d.activo !== "no";
+      if (c && !d.activo && esActivo(c)) {
+        const deudores = db.inscripciones.filter((i) => i.cursoId === c.id && cuotasDeInscripcion(i).some((q) => q.saldo > 0));
+        if (deudores.length) {
+          alert(`Todavía no se puede pasar a Inactivo: ${deudores.length === 1 ? "1 alumno debe" : `${deudores.length} alumnos deben`} cuotas de este curso (${deudores.map((i) => nombreAlumno(alumnoById(i.alumnoId))).join(", ")}). Cuando estén todas cobradas, volvé a intentarlo.`);
+          return false;
+        }
+      }
       if (c) Object.assign(c, d);
       else db.cursos.push({ id: uid(), ...d });
       save(); render(); toast(c ? "Curso actualizado" : "Curso creado");
@@ -1102,7 +1124,7 @@ function crearInscripcion(d) {
 function formInscripcion(alumnoId = "", volverAFicha = false) {
   if (!db.cursos.length) return toast("Primero creá al menos un curso");
   if (!db.alumnos.length) return toast("Primero cargá al menos un alumno");
-  const alumnosOpts = [...db.alumnos].sort((a, b) => nombreAlumno(a).localeCompare(nombreAlumno(b)))
+  const alumnosOpts = db.alumnos.filter((a) => esActivo(a) || a.id === alumnoId).sort((a, b) => nombreAlumno(a).localeCompare(nombreAlumno(b)))
     .map((a) => `<option value="${a.id}" ${a.id === alumnoId ? "selected" : ""}>${esc(nombreAlumno(a))}</option>`).join("");
   const cursosOpts = cursosOptions();
   openModal({
@@ -1247,6 +1269,7 @@ function fichaAlumno(id) {
   const ins = db.inscripciones.filter((i) => i.alumnoId === id);
   const dato = (k, v, full = false) => `<div${full ? ' class="full"' : ""}><dt>${k}</dt><dd>${v ? esc(v) : '<span class="muted">—</span>'}</dd></div>`;
   const body = `
+    <div class="esquina-estado">${etiquetaActivo(a)}</div>
     <h3 class="form-sub" style="margin-top:0">Datos personales</h3>
     <dl class="datos">
       ${dato("Nombre", a.nombre)}${dato("Apellido", a.apellido)}
