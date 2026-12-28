@@ -407,3 +407,16 @@ input.solo-lectura { background: #f4f1f1; color: #2b2627; font-weight: 600; curs
   .vista-panel .form-sub { font-size: 19px; }
 }
 .aviso-cambio { background: #fbf3e2; border: 1px solid #ecd9ad; border-radius: 8px; padding: 10px 12px; }
+
+/* Cruz para cerrar las ventanas: queda fija arriba a la derecha aunque se baje */
+.modal-x-wrap { position: sticky; top: 0; height: 0; z-index: 5; }
+.modal-x {
+  position: absolute; top: 14px; right: 14px; width: 40px; height: 40px; border-radius: 50%;
+  border: 1px solid #eadfe1; background: #fff; color: var(--bordo); display: grid; place-items: center;
+  cursor: pointer; box-shadow: 0 2px 8px rgba(60, 10, 20, .08); padding: 0;
+}
+.modal-x:hover { background: #f8eff1; }
+dialog h2#modal-title { padding-right: 52px; }
+@media (max-width: 860px) {
+  .modal-x { top: calc(12px + env(safe-area-inset-top)); right: 12px; width: 42px; height: 42px; }
+}

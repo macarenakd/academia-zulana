@@ -437,6 +437,7 @@ function openModal({ title, body, okText = "Guardar", onSubmit, onOpen }) {
     if (onSubmit(data, form) !== false) dlg.close();
   };
   $("#modal-cancel").onclick = () => dlg.close();
+  $("#modal-x").onclick = () => $("#modal-cancel").click(); // la cruz hace lo mismo que el botón de abajo
   dlg.showModal();
   onOpen?.(form);
 }
