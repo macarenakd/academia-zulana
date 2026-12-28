@@ -385,7 +385,7 @@ function cardAumentos() {
     const a = alumnoById(x.ins.alumnoId);
     const tel = numeroWhatsApp(a?.telefono || a?.telTutor);
     return `<tr>
-      <td><strong>${esc(nombreAlumno(a))}</strong><div class="muted">${esc(insLabel(x.ins))}</div></td>
+      <td class="td-nombre"><strong>${esc(nombreAlumno(a))}</strong><div class="muted">${esc(insLabel(x.ins))}</div></td>
       <td class="num">${money(x.anterior)}</td>
       <td class="num"><span title="IPC ${(x.meses || []).map(mesCorto).join(" + ")}">+${pctFmt(x.pct)}</span></td>
       <td class="num deuda">${money(x.nueva)}</td>
@@ -597,7 +597,7 @@ function viewAlumnos() {
                 const ins = db.inscripciones.filter((i) => i.alumnoId === a.id);
                 const deuda = deudaAlumno(a.id);
                 return `<tr>
-                  <td><strong>${esc(nombreAlumno(a))}</strong>${esActivo(a) ? "" : ' <span class="badge muted">Inactivo</span>'}<div class="muted">${esc(a.email)}</div></td>
+                  <td class="td-nombre"><strong>${esc(nombreAlumno(a))}</strong>${esActivo(a) ? "" : ' <span class="badge muted">Inactivo</span>'}<div class="muted">${esc(a.email)}</div></td>
                   <td>${esc(a.dni)}</td>
                   <td>${esc(a.telefono)}</td>
                   <td><div class="chips">${
@@ -691,7 +691,7 @@ function cardAlumnosDelCurso(cursos) {
       <tbody>${filas
         .map(
           (f) => `<tr>
-          <td>${esc(nombreAlumno(f.a))}</td>
+          <td class="td-nombre">${esc(nombreAlumno(f.a))}</td>
           <td>${esc(insLabel(f.i))}</td>
           <td>${f.deb.length ? `${f.deb.map((c) => `<span class="badge ${c.estado === "vencida" ? "danger" : "warn"}">${periodLabel(c.periodo)}</span>`).join(" ")}` : '<span class="badge ok">Al día</span>'}</td>
           <td class="num ${f.deuda > 0 ? "deuda" : ""}">${money(f.deuda)}</td>
@@ -739,7 +739,7 @@ function tablaCuotas(cuotas, compacto) {
     <tbody>${cuotas
       .map(
         (c) => `<tr>
-        <td>${esc(nombreAlumno(alumnoById(c.ins.alumnoId)))}</td>
+        <td class="td-nombre">${esc(nombreAlumno(alumnoById(c.ins.alumnoId)))}</td>
         <td>${esc(insLabel(c.ins))}</td>
         <td>${periodLabel(c.periodo)}</td>
         ${compacto ? "" : `<td>${fmtDate(c.vence)}</td>`}
@@ -786,7 +786,7 @@ function tablaPagos(pagos, compacto) {
         const cu = ins && cursoById(ins.cursoId);
         return `<tr>
           <td>${fmtDate(p.fecha)}</td>
-          <td>${esc(nombreAlumno(al))}</td>
+          <td class="td-nombre">${esc(nombreAlumno(al))}</td>
           ${compacto ? "" : `<td>${esc(cu?.nombre || "—")}</td>`}
           <td>${periodLabel(p.periodo)}</td>
           ${compacto ? "" : `<td>${esc(p.metodo)}</td>`}

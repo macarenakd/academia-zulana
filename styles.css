@@ -468,3 +468,20 @@ dialog.popup .modal-actions { display: none !important; }
 
 .curso-acciones { display: flex; gap: 6px; margin-top: 6px; }
 .curso-acciones .btn-icono { margin-left: 0; }
+
+/* Celular: el nombre del alumno es el título de cada tarjeta, en negrita y con la rayita dorada */
+@media (max-width: 860px) {
+  tbody tr:has(> td.td-nombre) { display: flex; flex-direction: column; }
+  tbody tr > td.td-nombre {
+    order: -1; display: block; text-align: left; font-size: 17px; font-weight: 600; color: var(--texto, #2b2627); padding-top: 12px;
+  }
+  tbody tr > td.td-nombre strong { font-weight: 600; }
+  tbody tr > td.td-nombre .muted { font-weight: 400; font-size: 14px; }
+  tbody tr > td.td-nombre::before { display: none; }
+  tbody tr > td.td-nombre::after { content: ""; display: block; width: 24px; height: 2px; background: var(--dorado); margin-top: 8px; }
+  /* Si el nombre no era la primera columna (Pagos), la primera vuelve a ser una fila con su título */
+  tbody tr:has(> td.td-nombre) > td:first-child:not(.td-nombre) {
+    display: flex; text-align: right; font-size: inherit; padding-top: 10px;
+  }
+  tbody tr:has(> td.td-nombre) > td:first-child:not(.td-nombre)::before { display: block; }
+}
