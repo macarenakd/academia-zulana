@@ -815,18 +815,35 @@ function cardRecibosMail() {
   return `<div class="card">
     <h2>Recibos por mail</h2>
     <p class="muted">Los recibos salen con el PDF adjunto desde el mail de la academia, a través de un archivo que se sube una sola vez al hosting de Hostinger.</p>
-    <p>${cfg.hostUrl ? '<span class="badge ok">Conectado</span>' : '<span class="badge muted">Sin conectar</span>'}</p>
+    <p>${!cfg.hostUrl ? '<span class="badge muted">Sin conectar</span>' : cfg.hostEstado?.ok ? `<span class="badge ok">Conectado</span> <span class="muted">Salen desde ${esc(cfg.hostEstado.desde || "")}</span>` : cfg.hostEstado ? '<span class="badge danger">No conecta</span>' : '<span class="badge warn">Sin probar: tocá Guardar y probar</span>'}</p>
+    ${cfg.hostUrl && cfg.hostEstado && !cfg.hostEstado.ok ? `<p class="muted host-error">${esc(cfg.hostEstado.msg || "")}</p>` : ""}
     <div class="field"><label>Clave secreta (va en el archivo config-recibos.php)</label>
       <input id="cfg-host-clave" autocomplete="off" autocapitalize="off" spellcheck="false" value="${esc(cfg.hostClave)}">
       <div class="toolbar" style="margin-top:8px"><button class="btn ghost sm" data-act="copiar-host-clave">Copiar clave</button></div>
       <p class="muted" style="margin:6px 0 0">Para usar la app en otro celular o computadora, poné ahí la misma dirección y la misma clave.</p></div>
     <div class="field"><label>Dirección del archivo de envío</label>
-      <input id="cfg-host-url" type="url" placeholder="https://academiazulana.com/recibos/enviar-recibo.php" value="${esc(cfg.hostUrl || "")}"></div>
+      <input id="cfg-host-url" type="url" placeholder="https://recibos.academiazulana.com/recibos/enviar-recibo.php" value="${esc(cfg.hostUrl || "")}"></div>
     <div class="toolbar" style="margin-top:12px">
       <button class="btn bordo" data-act="guardar-host">Guardar y probar</button>
       ${cfg.hostUrl ? '<button class="btn link danger" data-act="desconectar-host">Desconectar</button>' : ""}
     </div>
   </div>`;
+}
+// Prueba el archivo de Hostinger y explica qué falla, si falla
+async function probarHost(url, clave) {
+  let r;
+  try {
+    r = await fetch(url, { method: "POST", body: JSON.stringify({ clave, probar: 1 }) });
+  } catch {
+    return { ok: false, msg: `No hubo respuesta de ${url}. Abrí esa dirección en el navegador: si dice “El archivo de envío está funcionando”, avisame; si da error 404, el archivo no está en esa carpeta.` };
+  }
+  let d = null;
+  try { d = await r.json(); } catch { /* no es JSON */ }
+  if (!d) return { ok: false, msg: `La dirección respondió, pero no es el archivo de envío (código ${r.status}). Revisá que enviar-recibo.php esté en la carpeta recibos dentro de public_html.` };
+  if (d.ok && d.desde) return { ok: true, desde: d.desde, fecha: today() };
+  if (d.error === "clave") return { ok: false, msg: "La clave no coincide: copiá de nuevo la clave de acá y pegala en config-recibos.php." };
+  if (d.error === "config") return { ok: false, msg: d.detalle || "No encuentro config-recibos.php." };
+  return { ok: false, msg: d.detalle || d.mensaje || d.error || "Respuesta inesperada del archivo de envío." };
 }
 function appsScript(clave) {
   return `// Academia Zulana · conexión con la app (no compartas este código: tiene tu clave)
@@ -994,18 +1011,13 @@ const actions = {
     if (!/^https:\/\/[^/]+\/.+\.php$/.test(url)) return toast("Pegá la dirección completa del archivo (empieza con https:// y termina en .php)");
     db.config.hostClave = clave; db.config.hostUrl = url; save();
     toast("Probando conexión…");
-    try {
-      const r = await fetch(url, { method: "POST", body: JSON.stringify({ clave, probar: 1 }) });
-      const d = await r.json();
-      if (d.error) throw new Error(d.error === "clave" ? "La clave no coincide con la de config-recibos.php." : d.error);
-      render(); toast(`Conectado: los recibos van a salir desde ${d.desde}`);
-    } catch (e) {
-      render(); toast(e.message && e.message.includes("clave") ? e.message : "No pude conectar. Revisá la dirección del archivo y que config-recibos.php esté subido.");
-    }
+    db.config.hostEstado = await probarHost(url, clave);
+    save(); render();
+    toast(db.config.hostEstado.ok ? `Conectado: los recibos van a salir desde ${db.config.hostEstado.desde}` : "No se pudo conectar. Mirá el detalle en Recibos por mail.");
   },
   "desconectar-host": () => {
     if (!confirm("¿Desconectar el envío de recibos por mail?")) return;
-    db.config.hostUrl = ""; save(); render(); toast("Envío de recibos desconectado");
+    db.config.hostUrl = ""; db.config.hostEstado = null; save(); render(); toast("Envío de recibos desconectado");
   },
   "desconectar-form": () => {
     if (!confirm("¿Desconectar la planilla del formulario?")) return;
@@ -1014,12 +1026,12 @@ const actions = {
   backup: () => download(`zulana-backup-${today()}.json`, JSON.stringify(db, null, 2), "application/json"),
   demo: () => {
     if (db.alumnos.length && !confirm("Esto reemplaza los datos actuales por datos de ejemplo. ¿Continuar?")) return;
-    const keep = { formUrl: db.config.formUrl, formClave: db.config.formClave, hostUrl: db.config.hostUrl, hostClave: db.config.hostClave, ipc: db.config.ipc, redondeo: db.config.redondeo, msgAumento: db.config.msgAumento, recargos: db.config.recargos, recargosDesde: db.config.recargosDesde, mailAcademia: db.config.mailAcademia };
+    const keep = { formUrl: db.config.formUrl, formClave: db.config.formClave, hostUrl: db.config.hostUrl, hostClave: db.config.hostClave, hostEstado: db.config.hostEstado, ipc: db.config.ipc, redondeo: db.config.redondeo, msgAumento: db.config.msgAumento, recargos: db.config.recargos, recargosDesde: db.config.recargosDesde, mailAcademia: db.config.mailAcademia };
     db = demoData(); Object.assign(db.config, keep); save(); go("panel"); toast("Datos de ejemplo cargados");
   },
   reset: () => {
     if (!confirm("¿Borrar TODOS los datos? Esta acción no se puede deshacer.")) return;
-    const keep = { formUrl: db.config.formUrl, formClave: db.config.formClave, hostUrl: db.config.hostUrl, hostClave: db.config.hostClave, ipc: db.config.ipc, redondeo: db.config.redondeo, msgAumento: db.config.msgAumento, recargos: db.config.recargos, recargosDesde: db.config.recargosDesde, mailAcademia: db.config.mailAcademia };
+    const keep = { formUrl: db.config.formUrl, formClave: db.config.formClave, hostUrl: db.config.hostUrl, hostClave: db.config.hostClave, hostEstado: db.config.hostEstado, ipc: db.config.ipc, redondeo: db.config.redondeo, msgAumento: db.config.msgAumento, recargos: db.config.recargos, recargosDesde: db.config.recargosDesde, mailAcademia: db.config.mailAcademia };
     db = defaultData(); Object.assign(db.config, keep); save(); go("panel"); toast("Datos borrados");
   },
 };
@@ -1525,7 +1537,7 @@ function abrirEnMiCorreo(pagoId, para) {
 // Ventana para elegir a qué mail se manda (el del alumno u otro, por ejemplo el de la mamá)
 function pedirMailRecibo(pagoId, volver) {
   const { p, a } = datosRecibo(pagoId);
-  const auto = !!db.config.hostUrl;
+  const auto = !!(db.config.hostUrl && db.config.hostEstado?.ok);
   openModal({
     title: "Enviar recibo por mail",
     body: `<p>${esc(nombreAlumno(a))} · ${periodLabel(p.periodo)} · <strong>${money(p.monto)}</strong></p>
