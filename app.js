@@ -484,7 +484,7 @@ function viewPanel() {
     .map((c) => ({ c, n: db.inscripciones.filter((i) => i.cursoId === c.id && i.estado === "activa").length }))
     .sort((a, b) => b.n - a.n);
 
-  return `
+  return `<div class="vista-panel">
   <div class="view-head">
     <h1>Panel</h1>
     <div class="toolbar">
@@ -519,7 +519,7 @@ function viewPanel() {
       </tbody></table></div>`
         : `<div class="empty">Todavía no cargaste cursos. <button class="btn link" data-go="cursos">Crear el primero</button></div>`
     }
-  </div>`;
+  </div></div>`;
 }
 
 function viewAlumnos() {
