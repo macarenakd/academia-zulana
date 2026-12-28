@@ -205,7 +205,7 @@ function lineasRecargo(periodo, fecha) {
   const out = [];
   if (db.config.recargosDesde && cmpPeriod(periodo, db.config.recargosDesde) < 0) return out;
   for (let m = periodo; cmpPeriod(m, mesPago) < 0; m = addMonths(m, 1))
-    out.push([`Recargo por mes atrasado: ${periodLabel(m)} terminó sin pagar la cuota`, Number(r.r3) || 0]);
+    out.push([`Recargo por mes atrasado: ${periodLabel(m)}`, Number(r.r3) || 0]);
   if (dia > dv)
     out.push([dia <= 20 ? `Recargo por pagar el ${fmtDate(fecha)}, entre el ${dv + 1} y el 20 de ${periodLabel(mesPago)}` : `Recargo por pagar el ${fmtDate(fecha)}, entre el 21 y el último día de ${periodLabel(mesPago)}`, dia <= 20 ? Number(r.r1) || 0 : Number(r.r2) || 0]);
   return out.filter(([, v]) => v > 0);
@@ -236,7 +236,7 @@ function detalleRecargo(ins, periodo, fecha) {
   const lineas = [[`Cuota de ${periodLabel(periodo)}`, monto]];
   if (recargo) {
     for (let m = periodo; cmpPeriod(m, mesPago) < 0; m = addMonths(m, 1))
-      lineas.push([`Recargo por mes atrasado: ${periodLabel(m)} terminó sin pagar la cuota`, Number(r.r3) || 0]);
+      lineas.push([`Recargo por mes atrasado: ${periodLabel(m)}`, Number(r.r3) || 0]);
     if (dia > dv)
       lineas.push([dia <= 20 ? `Recargo por pagar el ${fmtDate(fecha)}, entre el ${dv + 1} y el 20 de ${periodLabel(mesPago)}` : `Recargo por pagar el ${fmtDate(fecha)}, entre el 21 y el último día de ${periodLabel(mesPago)}`, dia <= 20 ? Number(r.r1) || 0 : Number(r.r2) || 0]);
   }
@@ -1380,7 +1380,7 @@ function formPago(pre = {}) {
     body: `<div class="form-grid">
       ${field("Alumno y curso *", `<select name="inscripcionId" id="pg-ins" required>${insOpts}</select>`, true)}
       ${field("Concepto *", `<select name="periodo" id="pg-periodo" required></select>`)}
-      ${field("Monto *", `<input name="monto" id="pg-monto" type="number" min="1" required>`)}
+      ${field("Monto *", `<input name="monto" id="pg-monto" type="number" min="1" required readonly class="solo-lectura" title="Se cobra la cuota completa con sus recargos">`)}
       ${field("Fecha de pago *", `<input name="fecha" id="pg-fecha" type="date" required value="${today()}">`)}
       <div class="full detalle-recargo" id="pg-recargo" hidden></div>
       ${field("Medio de pago *", `<select name="metodo"><option>Efectivo</option><option>Transferencia</option><option>Mercado Pago</option><option>Tarjeta de débito</option><option>Tarjeta de crédito</option></select>`)}
@@ -1426,10 +1426,13 @@ function formPago(pre = {}) {
       fillPeriodos(true);
     },
     onSubmit: (d) => {
+      // Sin pagos a cuenta: siempre se cobra el total que debe (cuota + recargos)
       const pago = { id: uid(), ...d, monto: Number(d.monto) };
       if (d.periodo !== "matricula") {
         const r = saldoAl(inscById(d.inscripcionId), d.periodo, d.fecha);
-        if (r.recargo && pago.monto >= r.saldo) pago.recargo = r.recargo;
+        if (!r.saldo) { toast("Esa cuota ya está pagada"); return false; }
+        pago.monto = r.saldo;
+        if (r.recargo) pago.recargo = r.recargo;
       }
       db.pagos.push(pago);
       save(); render();
@@ -1639,10 +1642,7 @@ async function reciboPDF(pagoId) {
     if (det.previo) fila("Pagado antes a cuenta", "- " + plata(det.previo));
     if (det.previo || det.pendiente) fila("Importe de este pago", plata(p.monto), true);
     if (det.pendiente) fila("Queda pendiente", plata(det.pendiente));
-    doc.setFontSize(9); doc.setTextColor(...gris);
-    const dv = Number(db.config.diaVencimiento) || 10, r = recargos();
-    const regla = `La cuota vence el ${dv} de cada mes. Del ${dv + 1} al 20 se suman ${plata(r.r1)}; del 21 a fin de mes, ${plata(r.r2)}. Por cada mes que termina sin pagar se suman ${plata(r.r3)}, y en el mes en que se paga vuelve a correr el recargo según el día.`;
-    const tr = doc.splitTextToSize(regla, 170); doc.text(tr, 20, y + 2); y += tr.length * 4.2 + 6;
+    y += 4;
   }
   doc.setFontSize(10); doc.setTextColor(...gris);
   if (p.nota) { doc.text(doc.splitTextToSize(`Obs.: ${p.nota}`, 170), 20, y); y += 7; }
