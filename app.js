@@ -810,8 +810,8 @@ function cardFormularioOnline() {
   return `<div class="card">
     <h2>Formulario online</h2>
     <p class="muted">Conectá la planilla de respuestas del Google Form. Así, al crear un alumno, tocás <strong>Completar con formulario online</strong> y la app trae sus datos sola.</p>
-    <p>${cfg.formUrl ? '<span class="badge ok">Conectado</span>' : '<span class="badge muted">Sin conectar</span>'}</p>
-    <details class="pasos" ${cfg.formUrl ? "" : "open"}>
+    <p>${cfg.formUrl ? '<span class="badge ok">Conectado</span>' : '<span class="badge muted">Sin conectar</span>'}${cfg.formUrl && (cfg.formVersion || 1) < 2 ? ' <span class="badge warn">Código del script desactualizado</span>' : ""}</p>
+    <details class="pasos" ${cfg.formUrl && (cfg.formVersion || 1) >= 2 ? "" : "open"}>
       <summary>Cómo conectarlo (una sola vez, mejor desde la computadora)</summary>
       <ol>
         <li>Abrí la <strong>planilla de respuestas</strong> del formulario en Google Sheets.</li>
@@ -819,6 +819,7 @@ function cardFormularioOnline() {
         <li>Tocá <strong>Implementar → Nueva implementación</strong>. En tipo elegí <strong>Aplicación web</strong>. En “Ejecutar como” dejá <strong>Yo</strong> y en “Quién tiene acceso” elegí <strong>Cualquier usuario</strong>. Tocá <strong>Implementar</strong> y autorizá con tu cuenta de Google.</li>
         <li>Copiá la <strong>URL de la aplicación web</strong> (termina en <code>/exec</code>) y pegala acá abajo.</li>
       </ol>
+      <p><strong>Si ya lo tenías conectado y hay que actualizar el código:</strong> en Apps Script borrá todo, pegá el código nuevo y guardá. Después andá a <strong>Implementar → Gestionar implementaciones</strong>, tocá el lápiz (editar), en <strong>Versión</strong> elegí <strong>Nueva versión</strong> y tocá <strong>Implementar</strong>. La URL no cambia. Al final tocá <strong>Guardar y probar</strong> acá abajo.</p>
       <p class="muted">El código ya trae tu clave secreta. Sin esa clave, el script no devuelve ningún dato, y solo responde con las filas del nombre buscado.</p>
       <textarea id="cfg-script" rows="6" readonly>${esc(appsScript(cfg.formClave || ""))}</textarea>
       <div class="toolbar" style="margin-top:10px"><button class="btn ghost" data-act="copiar-script">Copiar código</button></div>
@@ -878,22 +879,36 @@ function doGet(e) {
   const p = (e && e.parameter) || {};
   if (p.clave !== CLAVE) return json({ error: "clave" });
   const libro = SpreadsheetApp.getActiveSpreadsheet();
-  const hoja = libro.getSheets().find((h) => /^respuestas/i.test(h.getName())) || libro.getSheets()[0];
-  const datos = hoja.getDataRange().getDisplayValues();
-  const titulos = datos.shift();
-  if (p.test) return json({ ok: true, filas: datos.length });
-  const colNombre = titulos.findIndex((t) => norm(t).includes("nombre"));
-  const colDni = titulos.findIndex((t) => norm(t).includes("dni"));
+  // Se revisan todas las pestañas (primero las de "Respuestas") y en cada una se busca la fila de títulos
+  const hojas = libro.getSheets().sort((a, b) => (/^respuestas/i.test(b.getName()) ? 1 : 0) - (/^respuestas/i.test(a.getName()) ? 1 : 0));
+  const tablas = [];
+  hojas.forEach((h) => {
+    const datos = h.getDataRange().getDisplayValues();
+    const fila = datos.slice(0, 15).findIndex((f) => f.some((t) => norm(t).includes("nombre")));
+    if (fila < 0) return;
+    const titulos = datos[fila];
+    let colNombre = titulos.findIndex((t) => norm(t).includes("nombre") && norm(t).includes("apellido"));
+    if (colNombre < 0) colNombre = titulos.findIndex((t) => norm(t).includes("nombre"));
+    const colDni = titulos.findIndex((t) => norm(t).includes("dni"));
+    tablas.push({ hoja: h.getName(), titulos, colNombre, colDni, filas: datos.slice(fila + 1).filter((f) => f.some((x) => String(x).trim())) });
+  });
+  if (p.test) return json({ ok: true, v: 2, filas: tablas.reduce((t, x) => t + x.filas.length, 0), hojas: tablas.map((t) => ({ nombre: t.hoja, filas: t.filas.length, columna: t.titulos[t.colNombre] })) });
+  if (!tablas.length) return json({ error: "sin-columna", v: 2 });
   const q = norm(p.q);
   const palabras = q.split(" ").filter(Boolean);
   const soloNumeros = q.replace(/\\D/g, "");
-  if (!palabras.length) return json({ rows: [] });
-  const filas = datos.filter((f) => {
-    const nombre = norm(f[colNombre]);
-    const dni = String(f[colDni] || "").replace(/\\D/g, "");
-    return (soloNumeros.length >= 6 && dni === soloNumeros) || palabras.every((w) => nombre.includes(w));
-  }).reverse().slice(0, 15);
-  return json({ rows: filas.map((f) => Object.fromEntries(titulos.map((t, i) => [t, f[i]]))) });
+  if (!palabras.length) return json({ rows: [], v: 2 });
+  let rows = [];
+  tablas.forEach((t) => {
+    t.filas.forEach((f) => {
+      const nombre = norm(f[t.colNombre]);
+      const dni = t.colDni < 0 ? "" : String(f[t.colDni] || "").replace(/\\D/g, "");
+      if ((soloNumeros.length >= 6 && dni === soloNumeros) || palabras.every((w) => nombre.split(" ").some((n) => n.startsWith(w))))
+        rows.push(Object.fromEntries(t.titulos.map((x, i) => [x, f[i]])));
+    });
+  });
+  rows = rows.reverse().slice(0, 15);
+  return json({ rows, v: 2 });
 }
 
 function norm(s) {
@@ -1024,7 +1039,11 @@ const actions = {
       const r = await fetch(`${url}?clave=${encodeURIComponent(db.config.formClave)}&test=1`);
       const d = await r.json();
       if (d.error) throw new Error(d.error === "clave" ? "La clave no coincide: volvé a copiar el código y a implementarlo." : d.error);
-      render(); toast(`Conectado: ${d.filas} respuestas en la planilla`);
+      db.config.formVersion = d.v || 1; save();
+      render();
+      if (!d.v) toast("Conecta, pero el código del script es viejo. Copiá el código nuevo y actualizá la implementación (pasos en Ajustes).");
+      else if (!d.hojas?.length) toast("Conecta, pero no encontré ninguna columna con “Nombre” en la planilla.");
+      else toast(`Conectado: ${d.filas} respuestas (${d.hojas.map((h) => `${h.nombre}: ${h.filas}`).join(", ")})`);
     } catch (e) {
       render(); toast(e.message && e.message.includes("clave") ? e.message : "No pude conectar. Revisá la URL y que el acceso sea “Cualquier usuario”.");
     }
@@ -1052,12 +1071,12 @@ const actions = {
   backup: () => download(`zulana-backup-${today()}.json`, JSON.stringify(db, null, 2), "application/json"),
   demo: () => {
     if (db.alumnos.length && !confirm("Esto reemplaza los datos actuales por datos de ejemplo. ¿Continuar?")) return;
-    const keep = { formUrl: db.config.formUrl, formClave: db.config.formClave, hostUrl: db.config.hostUrl, hostClave: db.config.hostClave, hostEstado: db.config.hostEstado, ipc: db.config.ipc, redondeo: db.config.redondeo, msgAumento: db.config.msgAumento, recargos: db.config.recargos, recargosDesde: db.config.recargosDesde, mailAcademia: db.config.mailAcademia };
+    const keep = { formUrl: db.config.formUrl, formClave: db.config.formClave, formVersion: db.config.formVersion, hostUrl: db.config.hostUrl, hostClave: db.config.hostClave, hostEstado: db.config.hostEstado, ipc: db.config.ipc, redondeo: db.config.redondeo, msgAumento: db.config.msgAumento, recargos: db.config.recargos, recargosDesde: db.config.recargosDesde, mailAcademia: db.config.mailAcademia };
     db = demoData(); Object.assign(db.config, keep); save(); go("panel"); toast("Datos de ejemplo cargados");
   },
   reset: () => {
     if (!confirm("¿Borrar TODOS los datos? Esta acción no se puede deshacer.")) return;
-    const keep = { formUrl: db.config.formUrl, formClave: db.config.formClave, hostUrl: db.config.hostUrl, hostClave: db.config.hostClave, hostEstado: db.config.hostEstado, ipc: db.config.ipc, redondeo: db.config.redondeo, msgAumento: db.config.msgAumento, recargos: db.config.recargos, recargosDesde: db.config.recargosDesde, mailAcademia: db.config.mailAcademia };
+    const keep = { formUrl: db.config.formUrl, formClave: db.config.formClave, formVersion: db.config.formVersion, hostUrl: db.config.hostUrl, hostClave: db.config.hostClave, hostEstado: db.config.hostEstado, ipc: db.config.ipc, redondeo: db.config.redondeo, msgAumento: db.config.msgAumento, recargos: db.config.recargos, recargosDesde: db.config.recargosDesde, mailAcademia: db.config.mailAcademia };
     db = defaultData(); Object.assign(db.config, keep); save(); go("panel"); toast("Datos borrados");
   },
 };
@@ -1194,11 +1213,13 @@ async function buscarFormularioOnline(form) {
   if (pn.length && pa.length) intentos.push(`${pn[0]} ${pa[0]}`, pa.join(" "), pa[0]);
   else if (pn.length > 1) intentos.push(`${pn[0]} ${pn[pn.length - 1]}`, pn[pn.length - 1]);
   try {
-    let filas = [], parecido = false;
+    let filas = [], parecido = false, version = 0;
     for (const [k, intento] of [...new Set(intentos.filter(Boolean))].entries()) {
       const r = await fetch(`${cfg.formUrl}?clave=${encodeURIComponent(cfg.formClave)}&q=${encodeURIComponent(intento)}`);
       const data = await r.json();
+      if (data.error === "sin-columna") { res.innerHTML = `<p class="muted">La planilla no tiene ninguna columna con “Nombre” en el título, así que no puedo buscar. Revisá la planilla de respuestas.</p>`; return; }
       if (data.error) throw new Error(data.error === "clave" ? "La clave no coincide con la del script." : data.error);
+      version = data.v || 1;
       filas = (data.rows || []).map(mapearFila);
       if (filas.length) { parecido = k > 0 && intento !== dni; break; }
     }
@@ -1208,7 +1229,12 @@ async function buscarFormularioOnline(form) {
       const puntos = (f) => todas.filter((w) => norm(f._nombreCompleto).split(" ").includes(w)).length;
       filas.sort((a, b) => puntos(b) - puntos(a));
     }
-    if (!filas.length) { res.innerHTML = `<p class="muted">No encontré a nadie con “${esc(q)}” en el formulario. Revisá cómo está escrito o completá los datos a mano.</p>`; return; }
+    if (!filas.length) {
+      res.innerHTML = version < 2
+        ? `<p class="muted">No encontré a nadie con “${esc(q)}”. El código de Google que está funcionando es una versión vieja: copiá el código nuevo de <strong>Ajustes → Formulario online</strong> y actualizá la implementación (ahí están los pasos). Después probá de nuevo.</p>`
+        : `<p class="muted">No encontré a nadie con “${esc(q)}” en el formulario. Revisá cómo está escrito o completá los datos a mano.</p>`;
+      return;
+    }
     if (filas.length === 1 && !parecido) { completarDesdeFormulario(form, filas[0]); return; }
     res.innerHTML = `<p class="muted">${parecido ? `No encontré “${esc(q)}” exacto, pero encontré ${filas.length === 1 ? "esta inscripción parecida" : `${filas.length} parecidas`}. Elegí la correcta:` : `Encontré ${filas.length} inscripciones. Elegí cuál:`}</p>` +
       filas.map((f, k) => `<button type="button" class="btn ghost online-opt" data-k="${k}"><strong>${esc(titulo(f._nombreCompleto))}</strong><span>${esc(f.dni ? "DNI " + f.dni : "")}${f._curso ? " · " + esc(titulo(f._curso)) : ""}${f._fecha ? " · " + esc(f._fecha.split(" ")[0]) : ""}</span></button>`).join("");
