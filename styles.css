@@ -406,3 +406,4 @@ input.solo-lectura { background: #f4f1f1; color: #2b2627; font-weight: 600; curs
   .vista-panel .card h2 { font-size: 22px; }
   .vista-panel .form-sub { font-size: 19px; }
 }
+.aviso-cambio { background: #fbf3e2; border: 1px solid #ecd9ad; border-radius: 8px; padding: 10px 12px; }
