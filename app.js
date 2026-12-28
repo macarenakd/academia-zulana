@@ -487,10 +487,6 @@ function viewPanel() {
   return `<div class="vista-panel">
   <div class="view-head">
     <h1>Panel</h1>
-    <div class="toolbar">
-      <button class="btn bordo" data-act="nuevo-pago">+ Registrar pago</button>
-      <button class="btn ghost" data-act="nueva-inscripcion">+ Inscribir alumno</button>
-    </div>
   </div>
   <div class="kpis">
     <div class="kpi dark"><div class="label">Cobrado en ${MESES[new Date().getMonth()]}</div><div class="value">${money(cobradoMes)}</div></div>
