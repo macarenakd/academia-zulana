@@ -465,3 +465,6 @@ dialog.popup .modal-actions { display: none !important; }
     box-shadow: inset 0 -1px 0 var(--linea, #eee), 0 6px 8px -8px rgba(60, 10, 20, .25);
   }
 }
+
+.curso-acciones { display: flex; gap: 6px; margin-top: 6px; }
+.curso-acciones .btn-icono { margin-left: 0; }
