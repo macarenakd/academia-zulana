@@ -23,7 +23,12 @@ function load() {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (!raw) return defaultData();
-    return { ...defaultData(), ...JSON.parse(raw) };
+    const d = { ...defaultData(), ...JSON.parse(raw) };
+    // Limpieza: teléfonos que se completaron con un texto (p. ej. "ACEPTO") en vez de un número
+    (d.alumnos || []).forEach((al) => ["telefono", "telTutor", "telUrgencias"].forEach((k) => {
+      if (al[k] && !/\d/.test(al[k])) al[k] = "";
+    }));
+    return d;
   } catch {
     return defaultData();
   }
@@ -1157,6 +1162,8 @@ function formAlumno(a = null, despues = null) {
 const norm = (s) => String(s ?? "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9]+/g, " ").trim();
 
 // Qué columna de la planilla va a qué campo de la app (se revisa en este orden).
+// Columna de la planilla → campo de la app. Gana la primera columna que coincide, aunque esté vacía,
+// así un dato vacío llega vacío y no se completa con otra columna (como la de aceptar la normativa).
 const COLUMNAS_FORM = [
   ["marca temporal", "_fecha"],
   ["menor", "telTutor"], ["tutor", "telTutor"],
@@ -1175,13 +1182,24 @@ const COLUMNAS_FORM = [
   ["horario", "_horario"],
   ["curso", "_curso"],
 ];
+// Columnas que no son datos del alumno (normativa, puntaje)
+const COLUMNAS_IGNORAR = ["normativa", "acepta", "puntuacion", "puntaje"];
+const esTelefono = (v) => (String(v).match(/\d/g) || []).length >= 6;
+// Solo el mail puede tomarse de una segunda columna (la que agrega Google) si la primera está vacía
+const VALIDAR_FORM = { email: (v) => /@/.test(v) };
 function mapearFila(fila) {
   const out = {};
   for (const [col, val] of Object.entries(fila)) {
     const h = norm(col);
+    if (!h || COLUMNAS_IGNORAR.some((k) => h.includes(k))) continue;
     const regla = COLUMNAS_FORM.find(([k]) => h.includes(k));
-    if (regla && !out[regla[1]]) out[regla[1]] = String(val ?? "").trim();
+    if (!regla) continue;
+    const campo = regla[1], v = String(val ?? "").trim();
+    if (campo in out && !(VALIDAR_FORM[campo] && !VALIDAR_FORM[campo](out[campo]))) continue;
+    out[campo] = v;
   }
+  for (const k of ["telefono", "telTutor", "telUrgencias"]) if (out[k] && !esTelefono(out[k])) out[k] = "";
+  if (out.email && !VALIDAR_FORM.email(out.email)) out.email = "";
   return out;
 }
 function fechaISO(s) {
