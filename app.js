@@ -1181,17 +1181,36 @@ async function buscarFormularioOnline(form) {
     res.innerHTML = `<p class="muted">Primero conectá la planilla del formulario en <strong>Ajustes → Formulario online</strong>.</p>`;
     return;
   }
-  const q = `${form.nombre.value} ${form.apellido.value}`.trim() || form.dni.value.trim();
+  const nom = form.nombre.value.trim(), ape = form.apellido.value.trim(), dni = form.dni.value.replace(/\D/g, "");
+  const q = `${nom} ${ape}`.trim() || dni;
   if (!q) { res.innerHTML = `<p class="muted">Escribí el nombre y apellido (o el DNI) y tocá de nuevo.</p>`; return; }
   res.innerHTML = `<p class="muted">Buscando en el formulario…</p>`;
+  // En la planilla el nombre y el apellido están juntos en una columna, en cualquier orden y a veces
+  // con un segundo nombre o apellido. Se busca primero con todo lo escrito y, si no aparece, con menos palabras.
+  const pal = (t) => norm(t).split(" ").filter((w) => w.length > 1);
+  const pn = pal(nom), pa = pal(ape);
+  const intentos = [q];
+  if (dni.length >= 6 && dni !== q) intentos.push(dni);
+  if (pn.length && pa.length) intentos.push(`${pn[0]} ${pa[0]}`, pa.join(" "), pa[0]);
+  else if (pn.length > 1) intentos.push(`${pn[0]} ${pn[pn.length - 1]}`, pn[pn.length - 1]);
   try {
-    const r = await fetch(`${cfg.formUrl}?clave=${encodeURIComponent(cfg.formClave)}&q=${encodeURIComponent(q)}`);
-    const data = await r.json();
-    if (data.error) throw new Error(data.error === "clave" ? "La clave no coincide con la del script." : data.error);
-    const filas = (data.rows || []).map(mapearFila);
+    let filas = [], parecido = false;
+    for (const [k, intento] of [...new Set(intentos.filter(Boolean))].entries()) {
+      const r = await fetch(`${cfg.formUrl}?clave=${encodeURIComponent(cfg.formClave)}&q=${encodeURIComponent(intento)}`);
+      const data = await r.json();
+      if (data.error) throw new Error(data.error === "clave" ? "La clave no coincide con la del script." : data.error);
+      filas = (data.rows || []).map(mapearFila);
+      if (filas.length) { parecido = k > 0 && intento !== dni; break; }
+    }
+    if (parecido) {
+      // Primero los que más se parecen a lo escrito
+      const todas = [...pn, ...pa];
+      const puntos = (f) => todas.filter((w) => norm(f._nombreCompleto).split(" ").includes(w)).length;
+      filas.sort((a, b) => puntos(b) - puntos(a));
+    }
     if (!filas.length) { res.innerHTML = `<p class="muted">No encontré a nadie con “${esc(q)}” en el formulario. Revisá cómo está escrito o completá los datos a mano.</p>`; return; }
-    if (filas.length === 1) { completarDesdeFormulario(form, filas[0]); return; }
-    res.innerHTML = `<p class="muted">Encontré ${filas.length} inscripciones. Elegí cuál:</p>` +
+    if (filas.length === 1 && !parecido) { completarDesdeFormulario(form, filas[0]); return; }
+    res.innerHTML = `<p class="muted">${parecido ? `No encontré “${esc(q)}” exacto, pero encontré ${filas.length === 1 ? "esta inscripción parecida" : `${filas.length} parecidas`}. Elegí la correcta:` : `Encontré ${filas.length} inscripciones. Elegí cuál:`}</p>` +
       filas.map((f, k) => `<button type="button" class="btn ghost online-opt" data-k="${k}"><strong>${esc(titulo(f._nombreCompleto))}</strong><span>${esc(f.dni ? "DNI " + f.dni : "")}${f._curso ? " · " + esc(titulo(f._curso)) : ""}${f._fecha ? " · " + esc(f._fecha.split(" ")[0]) : ""}</span></button>`).join("");
     res.querySelectorAll(".online-opt").forEach((b) => (b.onclick = () => completarDesdeFormulario(form, filas[b.dataset.k])));
   } catch (e) {
@@ -1201,7 +1220,8 @@ async function buscarFormularioOnline(form) {
 
 function completarDesdeFormulario(form, f) {
   const set = (name, v) => { if (form[name] && v) form[name].value = v; };
-  if (f._nombreCompleto) {
+  const yaEscrito = form.nombre.value.trim() && form.apellido.value.trim();
+  if (f._nombreCompleto && !yaEscrito) {
     const partes = titulo(f._nombreCompleto).split(/\s+/).filter(Boolean);
     if (partes.length > 1) { set("apellido", partes.pop()); set("nombre", partes.join(" ")); }
     else set("nombre", partes[0]);
