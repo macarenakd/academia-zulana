@@ -196,6 +196,35 @@ function recargoCuota(periodo, monto, pagos, alDia) {
   }
   return recargoEn(periodo, alDia);
 }
+// Líneas del recargo de una cuota pagada en una fecha: un recargo por cada mes atrasado + el del día
+function lineasRecargo(periodo, fecha) {
+  const r = recargos();
+  const dv = Number(db.config.diaVencimiento) || 10;
+  const mesPago = fecha.slice(0, 7);
+  const dia = Number(fecha.slice(8, 10));
+  const out = [];
+  if (db.config.recargosDesde && cmpPeriod(periodo, db.config.recargosDesde) < 0) return out;
+  for (let m = periodo; cmpPeriod(m, mesPago) < 0; m = addMonths(m, 1))
+    out.push([`Recargo por mes atrasado: ${periodLabel(m)}`, Number(r.r3) || 0]);
+  if (dia > dv)
+    out.push([dia <= 20 ? `Recargo por pagar el ${fmtDate(fecha)}, entre el ${dv + 1} y el 20 de ${periodLabel(mesPago)}` : `Recargo por pagar el ${fmtDate(fecha)}, entre el 21 y el último día de ${periodLabel(mesPago)}`, dia <= 20 ? Number(r.r1) || 0 : Number(r.r2) || 0]);
+  return out.filter(([, v]) => v > 0);
+}
+// Detalle de un pago para el recibo: cuota, cada recargo, lo pagado antes y lo que queda
+function detallePago(pagoId) {
+  const { p, ins } = datosRecibo(pagoId);
+  if (p.periodo === "matricula") return null;
+  const base = cuotaEn(ins, p.periodo);
+  let lineas = lineasRecargo(p.periodo, p.fecha);
+  const sumaR = lineas.reduce((t, [, v]) => t + v, 0);
+  if (p.recargo && p.recargo !== sumaR) lineas = [["Recargo por pago fuera de término", p.recargo]]; // los montos cambiaron después del pago
+  const recargo = lineas.reduce((t, [, v]) => t + v, 0);
+  if (!recargo) return null;
+  const idx = db.pagos.indexOf(p);
+  const previo = db.pagos.filter((x, k) => k < idx && x.inscripcionId === p.inscripcionId && x.periodo === p.periodo).reduce((t, x) => t + Number(x.monto), 0);
+  const total = base + recargo;
+  return { base, lineas, total, previo, pendiente: Math.max(total - previo - Number(p.monto), 0) };
+}
 // Explicación línea por línea del recargo, para poder contársela al alumno
 function detalleRecargo(ins, periodo, fecha) {
   const r = recargos();
@@ -207,7 +236,7 @@ function detalleRecargo(ins, periodo, fecha) {
   const lineas = [[`Cuota de ${periodLabel(periodo)}`, monto]];
   if (recargo) {
     for (let m = periodo; cmpPeriod(m, mesPago) < 0; m = addMonths(m, 1))
-      lineas.push([`Recargo por mes atrasado: ${periodLabel(m)} terminó sin pagar la cuota`, Number(r.r3) || 0]);
+      lineas.push([`Recargo por mes atrasado: ${periodLabel(m)}`, Number(r.r3) || 0]);
     if (dia > dv)
       lineas.push([dia <= 20 ? `Recargo por pagar el ${fmtDate(fecha)}, entre el ${dv + 1} y el 20 de ${periodLabel(mesPago)}` : `Recargo por pagar el ${fmtDate(fecha)}, entre el 21 y el último día de ${periodLabel(mesPago)}`, dia <= 20 ? Number(r.r1) || 0 : Number(r.r2) || 0]);
   }
@@ -1351,7 +1380,7 @@ function formPago(pre = {}) {
     body: `<div class="form-grid">
       ${field("Alumno y curso *", `<select name="inscripcionId" id="pg-ins" required>${insOpts}</select>`, true)}
       ${field("Concepto *", `<select name="periodo" id="pg-periodo" required></select>`)}
-      ${field("Monto *", `<input name="monto" id="pg-monto" type="number" min="1" required>`)}
+      ${field("Monto *", `<input name="monto" id="pg-monto" type="number" min="1" required readonly class="solo-lectura" title="Se cobra la cuota completa con sus recargos">`)}
       ${field("Fecha de pago *", `<input name="fecha" id="pg-fecha" type="date" required value="${today()}">`)}
       <div class="full detalle-recargo" id="pg-recargo" hidden></div>
       ${field("Medio de pago *", `<select name="metodo"><option>Efectivo</option><option>Transferencia</option><option>Mercado Pago</option><option>Tarjeta de débito</option><option>Tarjeta de crédito</option></select>`)}
@@ -1397,10 +1426,13 @@ function formPago(pre = {}) {
       fillPeriodos(true);
     },
     onSubmit: (d) => {
+      // Sin pagos a cuenta: siempre se cobra el total que debe (cuota + recargos)
       const pago = { id: uid(), ...d, monto: Number(d.monto) };
       if (d.periodo !== "matricula") {
         const r = saldoAl(inscById(d.inscripcionId), d.periodo, d.fecha);
-        if (r.recargo && pago.monto >= r.saldo) pago.recargo = r.recargo;
+        if (!r.saldo) { toast("Esa cuota ya está pagada"); return false; }
+        pago.monto = r.saldo;
+        if (r.recargo) pago.recargo = r.recargo;
       }
       db.pagos.push(pago);
       save(); render();
@@ -1590,9 +1622,30 @@ async function reciboPDF(pagoId) {
   doc.text(doc.splitTextToSize(p.metodo || "", 45), 135, y);
   doc.text(plata(p.monto), 190, y, { align: "right" });
   doc.line(20, y + 8, 190, y + 8);
-  y += 18; doc.setFontSize(10); doc.setTextColor(...gris);
+  y += 18;
+  const det = detallePago(pagoId);
+  if (det) {
+    doc.setFont("helvetica", "bold"); doc.setFontSize(11); doc.setTextColor(...bordo);
+    doc.text("Detalle del pago", 20, y); y += 8;
+    doc.setFont("helvetica", "normal"); doc.setFontSize(10.5); doc.setTextColor(43, 38, 39);
+    const fila = (txt, monto, negrita) => {
+      if (negrita) doc.setFont("helvetica", "bold");
+      const t = doc.splitTextToSize(txt, 135);
+      doc.text(t, 20, y); doc.text(monto, 190, y, { align: "right" });
+      if (negrita) doc.setFont("helvetica", "normal");
+      y += t.length * 5 + 2.5;
+      doc.setDrawColor(235, 230, 230); doc.line(20, y - 1.5, 190, y - 1.5); y += 2;
+    };
+    fila(`Cuota de ${periodLabel(p.periodo)}`, plata(det.base));
+    det.lineas.forEach(([t, v]) => fila(t, plata(v)));
+    fila("Total con recargos", plata(det.total), true);
+    if (det.previo) fila("Pagado antes a cuenta", "- " + plata(det.previo));
+    if (det.previo || det.pendiente) fila("Importe de este pago", plata(p.monto), true);
+    if (det.pendiente) fila("Queda pendiente", plata(det.pendiente));
+    y += 4;
+  }
+  doc.setFontSize(10); doc.setTextColor(...gris);
   if (p.nota) { doc.text(doc.splitTextToSize(`Obs.: ${p.nota}`, 170), 20, y); y += 7; }
-  if (p.recargo) { doc.text(`Incluye recargo por pago fuera de término: ${plata(p.recargo)}.`, 20, y); y += 7; }
   doc.setFontSize(16); doc.setTextColor(...bordo);
   doc.text(`Total: ${plata(p.monto)}`, 190, y + 8, { align: "right" });
   doc.setFontSize(9); doc.setTextColor(...gris);
@@ -1635,7 +1688,15 @@ function imprimirRecibo(pagoId) {
     <table><thead><tr><th>Curso</th><th>Concepto</th><th>Medio</th><th class="num">Importe</th></tr></thead>
     <tbody><tr><td>${esc(c?.nombre)}</td><td>${periodLabel(p.periodo)}</td><td>${esc(p.metodo)}</td><td class="num">${money(p.monto)}</td></tr></tbody></table>
     ${p.nota ? `<p class="muted">Obs.: ${esc(p.nota)}</p>` : ""}
-    ${p.recargo ? `<p class="muted">Incluye recargo por pago fuera de término: ${money(p.recargo)}.</p>` : ""}
+    ${(() => {
+      const det = detallePago(pagoId);
+      if (!det) return "";
+      const f = (t, v, b) => `<tr${b ? ' style="font-weight:600"' : ""}><td>${esc(t)}</td><td class="num">${v}</td></tr>`;
+      return `<h3 style="margin:22px 0 6px;color:var(--bordo);font-size:15px">Detalle del pago</h3><table><tbody>
+        ${f(`Cuota de ${periodLabel(p.periodo)}`, money(det.base))}${det.lineas.map(([t, v]) => f(t, money(v))).join("")}
+        ${f("Total con recargos", money(det.total), true)}${det.previo ? f("Pagado antes a cuenta", "− " + money(det.previo)) : ""}
+        ${det.previo || det.pendiente ? f("Importe de este pago", money(p.monto), true) : ""}${det.pendiente ? f("Queda pendiente", money(det.pendiente)) : ""}</tbody></table>`;
+    })()}
     <div class="r-total">Total: ${money(p.monto)}</div>
     <div class="r-foot"><span>Documento no válido como factura</span><span>______________________<br>Firma y aclaración</span></div>`;
   window.print();

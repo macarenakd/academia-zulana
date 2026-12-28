@@ -392,3 +392,6 @@ body { overflow-wrap: break-word; }
   .receipt .r-total { font-size: 22px; text-align: right; margin-top: 24px; color: var(--bordo); }
   .receipt .r-foot { margin-top: 70px; display: flex; justify-content: space-between; color: var(--gris); font-size: 13px; }
 }
+
+/* Monto del pago: se calcula solo, no se edita */
+input.solo-lectura { background: #f4f1f1; color: #2b2627; font-weight: 600; cursor: default; }
