@@ -97,8 +97,10 @@ function bindPrecios(p, cursoSelect) {
 }
 function registrarPagoMatricula(ins, d) {
   // Al anotarse siempre se paga la inscripción
-  if (Number(ins.matricula) > 0)
-    db.pagos.push({ id: uid(), inscripcionId: ins.id, periodo: "matricula", monto: Number(ins.matricula), fecha: ins.fechaInscripcion || today(), metodo: d.medioMatricula || "Efectivo", nota: "Pagada al inscribirse" });
+  if (!(Number(ins.matricula) > 0)) return null;
+  const pago = { id: uid(), inscripcionId: ins.id, periodo: "matricula", monto: Number(ins.matricula), fecha: ins.fechaInscripcion || today(), metodo: d.medioMatricula || "Efectivo", nota: "Pagada al inscribirse" };
+  db.pagos.push(pago);
+  return pago.id;
 }
 // Fecha de comienzo: puede no saberse todavía. Sin fecha no corren cuotas ni aumentos.
 const campoComienzo = (p, valor = today(), requerido = false) => `
@@ -1149,12 +1151,15 @@ function formAlumno(a = null, despues = null) {
       }
       const alumno = { id: uid(), fechaAlta: today(), ...datos };
       db.alumnos.push(alumno);
+      let pagoMat = null;
       if (cursoId) {
         const ins = { id: uid(), creada: today(), estado: "activa", alumnoId: alumno.id, cursoId, fechaInscripcion: fechaInscripcion || today(), fechaInicio: fechaInicio || "", cuotaMensual: Number(cuotaMensual) || 0, matricula: Number(matricula) || 0, horario: horario || "" };
         db.inscripciones.push(ins);
-        registrarPagoMatricula(ins, { medioMatricula });
+        pagoMat = registrarPagoMatricula(ins, { medioMatricula });
       }
       save(); render(); toast(cursoId ? "Alumno creado e inscripto" : "Alumno creado");
+      // Opcional: imprimir o mandar por mail el recibo de la inscripción
+      if (pagoMat) setTimeout(() => opcionesRecibo(pagoMat), 250);
     },
   });
 }
@@ -1332,11 +1337,17 @@ function formCurso(c = null) {
   });
 }
 
+// Después de inscribir: si pagó matrícula se ofrece el recibo; si venía de la ficha, se vuelve a ella
+function despuesDeInscribir(pagoMat, alumnoId, volverAFicha) {
+  const volver = volverAFicha ? () => fichaAlumno(alumnoId) : null;
+  if (pagoMat) setTimeout(() => opcionesRecibo(pagoMat, volver), 250);
+  else if (volver) setTimeout(volver, 50);
+}
 function crearInscripcion(d) {
   const { medioMatricula, ...datos } = d;
   const ins = { id: uid(), creada: today(), estado: "activa", horario: "", fechaInicio: "", ...datos, cuotaMensual: Number(datos.cuotaMensual) || 0, matricula: Number(datos.matricula) || 0 };
   db.inscripciones.push(ins);
-  registrarPagoMatricula(ins, d);
+  return registrarPagoMatricula(ins, d);
 }
 function formInscripcion(alumnoId = "", volverAFicha = false) {
   if (!db.cursos.length) return toast("Primero creá al menos un curso");
@@ -1365,16 +1376,16 @@ function formInscripcion(alumnoId = "", volverAFicha = false) {
     onSubmit: (d) => {
       if (db.inscripciones.some((i) => i.alumnoId === d.alumnoId && i.cursoId === d.cursoId && i.estado === "activa")) {
         if (esLibre(cursoById(d.cursoId)) && confirm("Ese alumno ya está inscripto en ese curso. ¿Inscribirlo otra vez, en otro horario?")) {
-          crearInscripcion(d);
+          const pm = crearInscripcion(d);
           save(); render(); toast("Inscripción registrada");
-          if (volverAFicha) setTimeout(() => fichaAlumno(d.alumnoId), 50);
+          despuesDeInscribir(pm, d.alumnoId, volverAFicha);
           return;
         }
         toast("Ese alumno ya está inscripto en ese curso"); return false;
       }
-      crearInscripcion(d);
+      const pm = crearInscripcion(d);
       save(); render(); toast("Inscripción registrada");
-      if (volverAFicha) setTimeout(() => fichaAlumno(d.alumnoId), 50);
+      despuesDeInscribir(pm, d.alumnoId, volverAFicha);
     },
   });
 }
@@ -1555,10 +1566,12 @@ function cambiarFechaPago(pagoId) {
 
 // Después de cobrar: imprimir o mandar el recibo
 function opcionesRecibo(pagoId, volver) {
-  const { p, a } = datosRecibo(pagoId);
+  const { p, a, c } = datosRecibo(pagoId);
+  const mat = p.periodo === "matricula";
   openModal({
-    title: "Pago registrado",
-    body: `<p>${esc(nombreAlumno(a))} · ${periodLabel(p.periodo)} · <strong>${money(p.monto)}</strong></p>
+    title: mat ? "Inscripción registrada" : "Pago registrado",
+    body: `<p>${esc(nombreAlumno(a))} · ${mat ? `Matrícula de ${esc(c?.nombre || "")}` : periodLabel(p.periodo)} · <strong>${money(p.monto)}</strong></p>
+      ${mat ? `<p class="muted">Si querés, imprimí o mandá por mail el recibo de la inscripción. Es opcional.</p>` : ""}
       <div class="toolbar">
         <button type="button" class="btn bordo" id="op-imprimir">Imprimir recibo</button>
         <button type="button" class="btn ghost" id="op-mail">Enviar por mail</button>
@@ -1567,6 +1580,7 @@ function opcionesRecibo(pagoId, volver) {
     onSubmit: () => { if (volver) setTimeout(volver, 50); },
     onOpen: () => {
       $("#modal-cancel").style.display = "none";
+      $("#modal-cancel").onclick = () => { $("#modal").close(); if (volver) setTimeout(volver, 50); }; // la cruz
       $("#op-imprimir").onclick = () => { $("#modal").close(); imprimirRecibo(pagoId); if (volver) setTimeout(volver, 50); };
       $("#op-mail").onclick = () => { $("#modal").close(); setTimeout(() => pedirMailRecibo(pagoId, volver), 50); };
     },
