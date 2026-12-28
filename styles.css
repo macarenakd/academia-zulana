@@ -454,3 +454,14 @@ dialog.popup .modal-actions { display: none !important; }
   .btn-icono { width: 44px; height: 44px; }
   .tabla-alumnos td.actions { white-space: normal; }
 }
+
+/* Alumnos: la fila de títulos de la tabla queda fija arriba al bajar (computadora) */
+@media (min-width: 861px) {
+  .card.table-wrap:has(.tabla-alumnos) { overflow: visible; }
+  .tabla-alumnos td { text-align: center; }
+  .tabla-alumnos .chips { align-items: center; }
+  .tabla-alumnos thead th {
+    position: sticky; top: 0; z-index: 3; background: #fff; text-align: center; padding-top: 16px; padding-bottom: 14px; color: var(--bordo); font-weight: 600;
+    box-shadow: inset 0 -1px 0 var(--linea, #eee), 0 6px 8px -8px rgba(60, 10, 20, .25);
+  }
+}
