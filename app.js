@@ -426,8 +426,9 @@ const estadoBadge = (e) =>
   }[e]);
 
 /* ---------------- Modal genérico ---------------- */
-function openModal({ title, body, okText = "Guardar", onSubmit, onOpen }) {
+function openModal({ title, body, okText = "Guardar", onSubmit, onOpen, popup = false }) {
   const dlg = $("#modal");
+  dlg.classList.toggle("popup", popup); // ventana chica y centrada, también en el celular
   $("#modal-title").textContent = title;
   $("#modal-body").innerHTML = body;
   $("#modal-ok").textContent = okText;
@@ -1569,9 +1570,15 @@ function opcionesRecibo(pagoId, volver) {
   const { p, a, c } = datosRecibo(pagoId);
   const mat = p.periodo === "matricula";
   openModal({
-    title: mat ? "Inscripción registrada" : "Pago registrado",
-    body: `<p>${esc(nombreAlumno(a))} · ${mat ? `Matrícula de ${esc(c?.nombre || "")}` : periodLabel(p.periodo)} · <strong>${money(p.monto)}</strong></p>
-      ${mat ? `<p class="muted">Si querés, imprimí o mandá por mail el recibo de la inscripción. Es opcional.</p>` : ""}
+    title: mat ? "¡Inscripción registrada con éxito!" : "Pago registrado",
+    popup: mat,
+    body: mat
+      ? `<p>${esc(nombreAlumno(a))} · Matrícula de ${esc(c?.nombre || "")} · <strong>${money(p.monto)}</strong></p>
+      <div class="toolbar">
+        <button type="button" class="btn bordo" id="op-mail">Enviar por mail</button>
+        <button type="button" class="btn borde-dorado" id="op-imprimir">Imprimir recibo</button>
+      </div>`
+      : `<p>${esc(nombreAlumno(a))} · ${periodLabel(p.periodo)} · <strong>${money(p.monto)}</strong></p>
       <div class="toolbar">
         <button type="button" class="btn bordo" id="op-imprimir">Imprimir recibo</button>
         <button type="button" class="btn ghost" id="op-mail">Enviar por mail</button>
