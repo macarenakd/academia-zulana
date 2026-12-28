@@ -527,6 +527,49 @@ function viewPanel() {
   </div></div>`;
 }
 
+// Íconos de las acciones (siguen el color del botón)
+const svgIcono = (d) => `<svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
+const ICONO = {
+  ficha: svgIcono('<rect x="5" y="3.5" width="14" height="17.5" rx="2"/><path d="M9 2.5v2.5M15 2.5v2.5M8.5 10h7M8.5 13.5h7M8.5 17h4"/>'),
+  editar: svgIcono('<path d="M4 20h4L19 9a2.1 2.1 0 0 0-4-4L4 16v4z"/><path d="M13.5 6.5l4 4"/>'),
+  eliminar: svgIcono('<path d="M4 7h16M9.5 7V4.5h5V7M6.5 7l1 13h9l1-13M10 11v5.5M14 11v5.5"/>'),
+};
+
+// Eliminar un alumno: se borran también sus inscripciones y sus pagos (y por lo tanto sus recibos)
+function eliminarAlumno(id) {
+  const a = alumnoById(id);
+  const ins = db.inscripciones.filter((i) => i.alumnoId === id);
+  const idsIns = new Set(ins.map((i) => i.id));
+  const pagos = db.pagos.filter((p) => idsIns.has(p.inscripcionId));
+  const total = pagos.reduce((t, p) => t + Number(p.monto), 0);
+  openModal({
+    title: "Eliminar alumno",
+    popup: true,
+    body: `<p>¿Seguro que querés eliminar a <strong>${esc(nombreAlumno(a))}</strong>? No se puede deshacer.</p>
+      ${ins.length || pagos.length ? `<p>También se borran ${ins.length ? (ins.length === 1 ? "su inscripción" : `sus ${ins.length} inscripciones`) : ""}${ins.length && pagos.length ? " y " : ""}${pagos.length ? `${pagos.length === 1 ? "su pago" : `sus ${pagos.length} pagos`} (${money(total)}) con sus recibos` : ""}.</p>` : ""}
+      ${pagos.length ? `<p class="aviso-cambio">Esos pagos dejan de contar en lo cobrado y en los totales. Si el alumno dejó de venir, conviene pasarlo a <strong>Inactivo</strong>: no aparece más en la lista pero se guarda todo lo que pagó.</p>` : ""}
+      <div class="toolbar">
+        <button type="button" class="btn rojo" id="el-si">Eliminar</button>
+        ${pagos.length && esActivo(a) ? `<button type="button" class="btn borde-dorado" id="el-inactivo">Pasar a Inactivo</button>` : ""}
+        <button type="button" class="btn ghost" id="el-no">Cancelar</button>
+      </div>`,
+    okText: "Cancelar",
+    onSubmit: () => {},
+    onOpen: () => {
+      $("#modal-cancel").style.display = "none";
+      $("#el-si").onclick = () => {
+        db.inscripciones = db.inscripciones.filter((i) => i.alumnoId !== id);
+        db.pagos = db.pagos.filter((p) => !idsIns.has(p.inscripcionId));
+        db.alumnos = db.alumnos.filter((x) => x.id !== id);
+        $("#modal").close(); save(); render(); toast("Alumno eliminado");
+      };
+      $("#el-no").onclick = () => $("#modal").close();
+      const ina = $("#el-inactivo");
+      if (ina) ina.onclick = () => { a.activo = false; $("#modal").close(); save(); render(); toast("Alumno pasado a Inactivo"); };
+    },
+  });
+}
+
 function viewAlumnos() {
   const q = ui.alumnosQ.toLowerCase();
   const est = ui.alumnosEstado;
@@ -564,9 +607,10 @@ function viewAlumnos() {
                   }</div></td>
                   <td class="num">${deuda > 0 ? `<span class="badge danger">${money(deuda)}</span>` : '<span class="badge ok">Al día</span>'}</td>
                   <td class="actions">
-                    <button class="btn link" data-act="ficha-alumno" data-id="${a.id}">Ficha</button>
                     <button class="btn link" data-act="inscribir" data-id="${a.id}">Inscribir</button>
-                    <button class="btn link" data-act="editar-alumno" data-id="${a.id}">Editar</button>
+                    <button class="btn-icono" data-act="ficha-alumno" data-id="${a.id}" title="Ver ficha" aria-label="Ver ficha">${ICONO.ficha}</button>
+                    <button class="btn-icono" data-act="editar-alumno" data-id="${a.id}" title="Editar" aria-label="Editar">${ICONO.editar}</button>
+                    <button class="btn-icono" data-act="eliminar-alumno" data-id="${a.id}" title="Eliminar" aria-label="Eliminar">${ICONO.eliminar}</button>
                   </td>
                 </tr>`;
               })
@@ -980,6 +1024,7 @@ const actions = {
   "nuevo-alumno": () => formAlumno(),
   "editar-alumno": ({ id }) => formAlumno(alumnoById(id)),
   "ficha-alumno": ({ id }) => fichaAlumno(id),
+  "eliminar-alumno": ({ id }) => eliminarAlumno(id),
   inscribir: ({ id }) => formInscripcion(id),
   "nueva-inscripcion": () => formInscripcion(),
   "nuevo-curso": () => formCurso(),

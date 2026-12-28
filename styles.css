@@ -439,3 +439,20 @@ dialog.popup .modal-actions { margin-top: 18px; }
 }
 /* En el pop-up se cierra con la cruz: sin botón "Listo" abajo */
 dialog.popup .modal-actions { display: none !important; }
+
+/* Íconos de Ficha / Editar / Eliminar en Alumnos: bordó sobre fondo claro, blanco sobre bordó en las filas rosadas */
+.btn-icono {
+  display: inline-grid; place-items: center; width: 36px; height: 36px; margin-left: 4px; padding: 0;
+  border-radius: 50%; border: 1.5px solid var(--bordo); background: #fff; color: var(--bordo);
+  cursor: pointer; vertical-align: middle; transition: background .15s, color .15s;
+}
+.btn-icono:hover { background: var(--bordo); color: #fff; }
+.tabla-alumnos tbody tr:nth-child(even) .btn-icono { background: var(--bordo); color: #fff; }
+.tabla-alumnos tbody tr:nth-child(even) .btn-icono:hover { background: #fff; color: var(--bordo); }
+.tabla-alumnos td.actions { white-space: nowrap; }
+.btn.rojo { background: #a3192b; border-color: #a3192b; color: #fff; }
+.btn.rojo:hover { background: #8a1424; }
+@media (max-width: 860px) {
+  .btn-icono { width: 44px; height: 44px; }
+  .tabla-alumnos td.actions { white-space: normal; }
+}
