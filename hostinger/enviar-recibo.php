@@ -45,16 +45,10 @@ $r = is_array($p['recibo'] ?? null) ? $p['recibo'] : [];
 $t = fn($k) => htmlspecialchars(mb_substr((string) ($r[$k] ?? ''), 0, 200), ENT_QUOTES, 'UTF-8');
 $nro = preg_replace('/\D/', '', (string) ($r['nro'] ?? '')) ?: '0';
 $asunto = 'Recibo N° ' . $nro . ' · ' . mb_substr((string) ($r['concepto'] ?? ''), 0, 60) . ' · ' . $config['nombre'];
-$html = '<div style="font-family:Arial,Helvetica,sans-serif;color:#2b2627;max-width:620px;margin:0 auto">'
-    . '<p style="font-size:20px;color:#6e1423;margin:0 0 4px"><strong>' . htmlspecialchars($config['nombre'], ENT_QUOTES, 'UTF-8') . '</strong></p>'
-    . '<p style="color:#6e1423;margin:0 0 18px">Recibo N° ' . $nro . ' · ' . $t('fecha') . '</p>'
-    . '<p style="font-size:15px">Hola ' . $t('nombre') . ', te enviamos el recibo de tu pago. Lo encontrás adjunto en PDF.</p>'
-    . '<table style="border-collapse:collapse;font-size:14px;margin:12px 0">'
-    . fila('Alumno', $t('alumno')) . fila('Curso', $t('curso')) . fila('Concepto', $t('concepto')) . fila('Medio de pago', $t('medio')) . fila('Total', '<strong>' . $t('total') . '</strong>')
-    . '</table>'
-    . ($t('recargo') !== '' ? '<p style="color:#8a8283;font-size:13px">Incluye recargo por pago fuera de término: ' . $t('recargo') . '.</p>' : '')
-    . '<p style="color:#8a8283;font-size:12px;border-top:1px solid #eee;padding-top:12px">Documento no válido como factura. ¡Gracias!<br>'
-    . htmlspecialchars($config['nombre'] . ' · ' . $config['usuario'], ENT_QUOTES, 'UTF-8') . '</p></div>';
+$html = '<div style="font-family:Arial,Helvetica,sans-serif;color:#2b2627;font-size:15px;line-height:1.5;max-width:620px">'
+    . '<p>Hola ' . $t('nombre') . '!, te enviamos tu recibo por el pago recibido.</p>'
+    . '<p>Muchas gracias por estudiar con nosotros,<br>' . htmlspecialchars($config['nombre'], ENT_QUOTES, 'UTF-8') . '.</p>'
+    . '</div>';
 
 $pdf = base64_decode((string) ($p['pdf'] ?? ''), true);
 if ($pdf === false || strlen($pdf) > 400000 || strncmp($pdf, '%PDF', 4) !== 0) { responder(['error' => 'pdf'], 400); }
