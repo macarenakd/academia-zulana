@@ -395,3 +395,14 @@ body { overflow-wrap: break-word; }
 
 /* Monto del pago: se calcula solo, no se edita */
 input.solo-lectura { background: #f4f1f1; color: #2b2627; font-weight: 600; cursor: default; }
+
+/* Panel: títulos más grandes y resaltados */
+.vista-panel .view-head h1 { font-weight: 700; }
+.vista-panel .card h2 { font-size: 24px; font-weight: 700; letter-spacing: .1px; }
+.vista-panel .card h2::after { content: ""; display: block; width: 28px; height: 3px; background: var(--dorado); margin-top: 8px; border-radius: 2px; }
+.vista-panel .form-sub { font-size: 20px; font-weight: 700; }
+.vista-panel .kpi .label { font-size: 15px; font-weight: 700; }
+@media (max-width: 860px) {
+  .vista-panel .card h2 { font-size: 22px; }
+  .vista-panel .form-sub { font-size: 19px; }
+}
