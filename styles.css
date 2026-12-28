@@ -420,3 +420,22 @@ dialog h2#modal-title { padding-right: 52px; }
 @media (max-width: 860px) {
   .modal-x { top: calc(12px + env(safe-area-inset-top)); right: 12px; width: 42px; height: 42px; }
 }
+
+/* Botón blanco con borde dorado */
+.btn.borde-dorado { background: #fff; border-color: var(--dorado); color: var(--bordo); }
+.btn.borde-dorado:hover { background: #fbf6ea; }
+/* Ventana tipo pop-up (p. ej. inscripción registrada) */
+dialog.popup { width: min(480px, 92vw); }
+dialog.popup form { padding: 28px; }
+dialog.popup h2#modal-title { font-size: 22px; }
+dialog.popup .toolbar { margin-top: 18px; }
+dialog.popup .modal-actions { margin-top: 18px; }
+@media (max-width: 860px) {
+  dialog.popup { width: 92vw; max-width: 92vw; height: fit-content; max-height: 90dvh; margin: auto; border-radius: 18px; }
+  dialog.popup form { padding: 22px 18px 18px; min-height: 0; display: block; }
+  dialog.popup .modal-x { top: 12px; right: 12px; }
+  dialog.popup .modal-actions { position: static; margin: 16px 0 0; padding: 0; border: 0; display: flex; justify-content: flex-end; }
+  dialog.popup .toolbar .btn { width: 100%; }
+}
+/* En el pop-up se cierra con la cruz: sin botón "Listo" abajo */
+dialog.popup .modal-actions { display: none !important; }
