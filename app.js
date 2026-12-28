@@ -640,8 +640,10 @@ function viewCursos() {
               <p class="muted">${esc(c.duracionMeses)} ${Number(c.duracionMeses) === 1 ? "mes" : "meses"} · Matrícula ${money(c.matricula)}${c.horario ? ` · ${esc(c.horario)}` : ""}</p>
               ${c.descripcion ? `<p>${esc(c.descripcion)}</p>` : ""}
               <p><span class="badge bordo">${act} alumno${act === 1 ? "" : "s"} activo${act === 1 ? "" : "s"}</span></p>
-              <button class="btn ghost sm" data-act="editar-curso" data-id="${c.id}">Editar</button>
-              <button class="btn link danger sm" data-act="borrar-curso" data-id="${c.id}">Eliminar</button>
+              <div class="curso-acciones">
+                <button class="btn-icono" data-act="editar-curso" data-id="${c.id}" title="Editar curso" aria-label="Editar curso">${ICONO.editar}</button>
+                <button class="btn-icono" data-act="borrar-curso" data-id="${c.id}" title="Eliminar curso" aria-label="Eliminar curso">${ICONO.eliminar}</button>
+              </div>
             </div>`;
           })
           .join("")}</div>`
