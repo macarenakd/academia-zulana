@@ -6,16 +6,21 @@
  */
 declare(strict_types=1);
 
-$config = require __DIR__ . '/../../config-recibos.php';
-
-// Solo responde a la app (y a pruebas locales si se habilitan en el config)
+// Solo responde a la app
 $origen = $_SERVER['HTTP_ORIGIN'] ?? '';
-if (in_array($origen, $config['origenes'], true)) {
-    header('Access-Control-Allow-Origin: ' . $origen);
-    header('Vary: Origin');
-}
+$permitidos = ['https://macarenakd.github.io'];
 header('Content-Type: application/json; charset=utf-8');
-if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST') { responder(['error' => 'metodo'], 405); }
+if (in_array($origen, $permitidos, true)) { header('Access-Control-Allow-Origin: ' . $origen); header('Vary: Origin'); }
+
+// config-recibos.php va afuera de public_html. Se busca en la carpeta que contiene a public_html
+// (y, por las dudas, una más arriba o al lado de este archivo).
+$config = null;
+foreach ([__DIR__ . '/../../config-recibos.php', __DIR__ . '/../../../config-recibos.php', __DIR__ . '/../config-recibos.php', __DIR__ . '/config-recibos.php'] as $ruta) {
+    if (is_file($ruta)) { $config = require $ruta; break; }
+}
+if (!is_array($config)) { responder(['error' => 'config', 'detalle' => 'No encuentro config-recibos.php. Tiene que estar en ' . realpath(__DIR__ . '/../..')], 500); }
+if (!empty($config['origenes']) && in_array($origen, $config['origenes'], true)) { header('Access-Control-Allow-Origin: ' . $origen); header('Vary: Origin'); }
+if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST') { responder(['ok' => true, 'mensaje' => 'El archivo de envío está funcionando. Ahora conectalo desde la app.'], 200); }
 
 $crudo = file_get_contents('php://input', false, null, 0, 600000);
 $p = json_decode((string) $crudo, true);
@@ -25,7 +30,7 @@ if (!is_string($p['clave'] ?? null) || !hash_equals($config['clave'], $p['clave'
 if (!empty($p['probar'])) { responder(['ok' => true, 'desde' => $config['usuario']]); }
 
 // Límite de envíos por hora y por día (para que nadie lo use para mandar spam)
-$cont = __DIR__ . '/../../recibos-contador.json';
+$cont = dirname($ruta) . '/recibos-contador.json';
 $ahora = time();
 $historial = is_file($cont) ? (json_decode((string) file_get_contents($cont), true) ?: []) : [];
 $historial = array_values(array_filter($historial, fn($t) => $t > $ahora - 86400));

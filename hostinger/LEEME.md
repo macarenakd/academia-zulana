@@ -5,17 +5,19 @@ Hay que subir dos archivos al hosting, una sola vez.
 | Archivo | Dónde va | Qué tiene |
 |---|---|---|
 | `enviar-recibo.php` | `public_html/recibos/` | El programa que envía el mail. No tiene contraseñas. |
-| `config-recibos.php` | La carpeta que contiene a `public_html` (en Hostinger: `domains/academiazulana.com/`) | La contraseña del mail y la clave de la app. Como está afuera de `public_html`, nadie la puede abrir desde internet. |
+| `config-recibos.php` | La carpeta que contiene a `public_html` (en Hostinger: `domains/recibos.academiazulana.com/`) | La contraseña del mail y la clave de la app. Como está afuera de `public_html`, nadie la puede abrir desde internet. |
 
 ## Pasos
 
 1. En la app, en el dispositivo del cliente: **Ajustes → Recibos por mail → Copiar clave**.
 2. En `config-recibos-EJEMPLO.php`, reemplazá la contraseña del mail info@academiazulana.com y la clave que copiaste. Guardalo con el nombre `config-recibos.php`.
-3. En hPanel de Hostinger, entrá a **Archivos → Administrador de archivos**.
-4. Abrí `domains/academiazulana.com/` y subí `config-recibos.php` ahí, al lado de `public_html` (no adentro).
+3. En hPanel de Hostinger, entrá al sitio **recibos.academiazulana.com** (el sitio PHP aparte, porque el de academiazulana.com está hecho con el creador de sitios) → **Archivos → Administrador de archivos**.
+4. Abrí `domains/recibos.academiazulana.com/` y subí `config-recibos.php` ahí, al lado de `public_html` (no adentro).
 5. Entrá a `public_html`, creá la carpeta `recibos` y subí `enviar-recibo.php` adentro.
-6. En la app, en **Dirección del archivo de envío**, poné `https://academiazulana.com/recibos/enviar-recibo.php` y tocá **Guardar y probar**. Tiene que decir «Conectado: los recibos van a salir desde info@academiazulana.com».
+6. En la app, en **Dirección del archivo de envío**, poné `https://recibos.academiazulana.com/recibos/enviar-recibo.php` y tocá **Guardar y probar**. Tiene que decir «Conectado: los recibos van a salir desde info@academiazulana.com».
 7. Mandate un recibo de prueba a tu propio mail.
+
+**Para revisar:** si abrís `https://recibos.academiazulana.com/recibos/enviar-recibo.php` en el navegador, tiene que decir «El archivo de envío está funcionando». Si dice que no encuentra config-recibos.php, te muestra en qué carpeta lo busca.
 
 ## Seguridad
 
