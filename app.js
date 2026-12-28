@@ -1537,7 +1537,8 @@ function abrirEnMiCorreo(pagoId, para) {
 // Ventana para elegir a qué mail se manda (el del alumno u otro, por ejemplo el de la mamá)
 function pedirMailRecibo(pagoId, volver) {
   const { p, a } = datosRecibo(pagoId);
-  const auto = !!(db.config.hostUrl && db.config.hostEstado?.ok);
+  // Se envía solo si hay archivo de envío guardado y la última prueba no falló
+  const auto = !!(db.config.hostUrl && db.config.hostEstado?.ok !== false);
   openModal({
     title: "Enviar recibo por mail",
     body: `<p>${esc(nombreAlumno(a))} · ${periodLabel(p.periodo)} · <strong>${money(p.monto)}</strong></p>
@@ -1612,6 +1613,7 @@ async function enviarReciboMail(pagoId, para) {
     const errores = { clave: "La clave no coincide con la del archivo config-recibos.php.", mail: `El mail “${para}” no parece válido.`, limite: "Se llegó al límite de envíos por hora. Probá en un rato.", smtp: `El servidor de correo no aceptó el envío${data.detalle ? ` (${data.detalle})` : ""}.`, conexion: "No hubo respuesta del archivo de envío en Hostinger.", pdf: "No se pudo armar el PDF." };
     if (data.error) throw new Error(errores[data.error] || data.error);
     p.enviado = { a: para, fecha: today(), desde: data.desde || "" };
+    db.config.hostEstado = { ok: true, desde: data.desde || "", fecha: today() };
     save(); render();
     toast(`Recibo enviado a ${para}`);
   } catch (e) {
