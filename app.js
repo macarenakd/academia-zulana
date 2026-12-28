@@ -736,7 +736,7 @@ function tablaPagos(pagos, compacto) {
           <td>${periodLabel(p.periodo)}</td>
           ${compacto ? "" : `<td>${esc(p.metodo)}</td>`}
           <td class="num">${money(p.monto)}</td>
-          ${compacto ? "" : `<td class="actions"><button class="btn link gris" data-act="recibo" data-id="${p.id}">Recibo</button><button class="btn link gris" data-act="mail-recibo" data-id="${p.id}" title="${p.enviado ? `Enviado a ${esc(p.enviado.a)} el ${fmtDate(p.enviado.fecha)}` : "Enviar el recibo al mail del alumno"}">${p.enviado ? "Reenviar mail" : "Enviar mail"}</button><button class="btn link danger" data-act="borrar-pago" data-id="${p.id}">Anular</button></td>`}
+          ${compacto ? "" : `<td class="actions"><button class="btn link gris" data-act="recibo" data-id="${p.id}">Recibo</button><button class="btn link gris" data-act="mail-recibo" data-id="${p.id}" title="${p.enviado ? `Enviado a ${esc(p.enviado.a)} el ${fmtDate(p.enviado.fecha)}` : "Enviar el recibo al mail del alumno"}">${p.enviado ? "Reenviar mail" : "Enviar mail"}</button><button class="btn link gris" data-act="fecha-pago" data-id="${p.id}">Cambiar fecha</button><button class="btn link danger" data-act="borrar-pago" data-id="${p.id}">Anular</button></td>`}
         </tr>`;
       })
       .join("")}</tbody></table></div>`;
@@ -973,6 +973,7 @@ const actions = {
     db.pagos = db.pagos.filter((p) => p.id !== id);
     save(); render(); toast("Pago anulado");
   },
+  "fecha-pago": ({ id }) => cambiarFechaPago(id),
   recibo: ({ id }) => imprimirRecibo(id),
   "mail-recibo": ({ id }) => pedirMailRecibo(id),
   "exportar-csv": exportCSV,
@@ -1434,6 +1435,55 @@ function formPago(pre = {}) {
       save(); render();
       toast("Pago registrado");
       setTimeout(() => opcionesRecibo(pago.id), 250);
+    },
+  });
+}
+
+// Corregir la fecha de un pago ya registrado (p. ej. cuotas viejas cargadas después).
+// Con la fecha nueva se recalcula el recargo, y el pago y el recibo pasan a tener el monto nuevo.
+function cambiarFechaPago(pagoId) {
+  const p = db.pagos.find((x) => x.id === pagoId);
+  const ins = inscById(p.inscripcionId);
+  const esMat = p.periodo === "matricula";
+  // Lo que correspondía cobrar en `fecha`, sin contar este pago
+  const calcular = (fecha) => {
+    const otros = db.pagos;
+    db.pagos = otros.filter((x) => x.id !== pagoId);
+    try { return esMat ? null : { ...saldoAl(ins, p.periodo, fecha), html: detalleRecargo(ins, p.periodo, fecha) }; }
+    finally { db.pagos = otros; }
+  };
+  openModal({
+    title: "Cambiar fecha del pago",
+    body: `<p>${esc(nombreAlumno(alumnoById(ins.alumnoId)))} · ${periodLabel(p.periodo)} · registrado el ${fmtDate(p.fecha)} por <strong>${money(p.monto)}</strong></p>
+      <div class="form-grid">
+        ${field("Fecha real del pago *", `<input name="fecha" id="cf-fecha" type="date" required value="${p.fecha}" max="${today()}">`)}
+        <div class="full" id="cf-res"></div>
+      </div>`,
+    okText: "Guardar fecha",
+    onOpen: () => {
+      const mostrar = () => {
+        const f = $("#cf-fecha").value;
+        const box = $("#cf-res");
+        if (!f || esMat) { box.innerHTML = ""; return; }
+        const r = calcular(f);
+        const cambia = r.saldo !== Number(p.monto);
+        box.innerHTML = `${r.recargo ? `<div class="detalle-recargo">${r.html}</div>` : `<p>Con esa fecha no lleva recargo: se cobra la cuota de ${money(r.monto)}.</p>`}
+          <p class="${cambia ? "aviso-cambio" : "muted"}">${cambia ? `El pago pasa de <strong>${money(p.monto)}</strong> a <strong>${money(r.saldo)}</strong>, y el recibo va a mostrar el monto nuevo.` : "El monto no cambia."}</p>
+          ${cambia && p.enviado ? `<p class="muted">El recibo que se mandó por mail tenía el monto anterior. Después podés reenviarlo.</p>` : ""}`;
+      };
+      $("#cf-fecha").oninput = mostrar;
+      mostrar();
+    },
+    onSubmit: (d) => {
+      if (d.fecha > today()) { toast("La fecha no puede ser posterior a hoy"); return false; }
+      const r = esMat ? null : calcular(d.fecha);
+      if (r && !r.saldo) { toast("Con esa fecha la cuota ya figura pagada"); return false; }
+      p.fecha = d.fecha;
+      if (r) {
+        p.monto = r.saldo;
+        if (r.recargo) p.recargo = r.recargo; else delete p.recargo;
+      }
+      save(); render(); toast("Fecha del pago actualizada");
     },
   });
 }
