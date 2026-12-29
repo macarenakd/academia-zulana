@@ -1,6 +1,7 @@
 /* =========================================================
    ACADEMIA ZULANA · Registro de cuotas y cursos
-   Datos guardados en el navegador (localStorage).
+   Datos guardados en el navegador (localStorage) y, si está
+   configurada, sincronizados con la nube (nube.js).
    ========================================================= */
 
 const STORAGE_KEY = "zulana-data-v1";
@@ -14,7 +15,7 @@ const defaultData = () => ({
 });
 
 let db = load();
-if (!db.config.formClave) { db.config.formClave = [...crypto.getRandomValues(new Uint8Array(12))].map((b) => b.toString(16).padStart(2, "0")).join(""); save(); }
+const crearFormClave = () => { if (!db.config.formClave) { db.config.formClave = [...crypto.getRandomValues(new Uint8Array(12))].map((b) => b.toString(16).padStart(2, "0")).join(""); save(); } };
 let currentView = "panel";
 const ui = { alumnosQ: "", pagosMes: "", pagosQ: "", cuotasFiltro: "todas", cuotasQ: "", cuotasCursoQ: "", cuotasCursoId: "", cuotasCursoAbierto: false, alumnosEstado: "activos" };
 
@@ -35,6 +36,7 @@ function load() {
 }
 function save() {
   localStorage.setItem(STORAGE_KEY, JSON.stringify(db));
+  Nube.cambio();
 }
 
 /* ---------------- Utilidades ---------------- */
@@ -816,6 +818,7 @@ function tablaPagos(pagos, compacto) {
 function viewAjustes() {
   return `
   <div class="view-head"><h1>Ajustes</h1></div>
+  ${Nube.tarjeta()}
   <div class="grid-2">
     <div class="card">
       <h2>Vencimiento</h2>
@@ -834,14 +837,14 @@ function viewAjustes() {
     </div>
     <div class="card">
       <h2>Copia de seguridad</h2>
-      <p class="muted">Los datos se guardan en este navegador. Descargá una copia seguido y usala para pasar los datos a otra computadora.</p>
+      <p class="muted">${Nube.activa ? "Los datos ya se guardan en la nube. Igual conviene descargar una copia cada tanto. Restaurar una copia o borrar todo cambia los datos en todos los dispositivos." : "Los datos se guardan en este navegador. Descargá una copia seguido y usala para pasar los datos a otra computadora."}</p>
       <div class="toolbar">
         <button class="btn dark" data-act="backup">Descargar copia</button>
         <label class="btn ghost">Restaurar copia<input type="file" id="restore" accept="application/json" hidden></label>
       </div>
       <hr style="border:none;border-top:1px solid var(--linea);margin:18px 0">
       <div class="toolbar">
-        <button class="btn ghost" data-act="demo">Cargar datos de ejemplo</button>
+        ${Nube.activa ? "" : '<button class="btn ghost" data-act="demo">Cargar datos de ejemplo</button>'}
         <button class="btn link danger" data-act="reset">Borrar todo</button>
       </div>
     </div>
@@ -1031,6 +1034,7 @@ function bind() {
   if (ck) ck.oninput = () => ($("#cfg-script").value = appsScript(ck.value.trim()));
   const rs = $("#restore");
   if (rs) rs.onchange = restoreBackup;
+  Nube.enlazar();
 }
 function rerenderKeepFocus(sel) {
   const pos = $(sel).selectionStart;
@@ -1150,7 +1154,8 @@ const actions = {
     db = demoData(); Object.assign(db.config, keep); save(); go("panel"); toast("Datos de ejemplo cargados");
   },
   reset: () => {
-    if (!confirm("¿Borrar TODOS los datos? Esta acción no se puede deshacer.")) return;
+    if (Nube.activa) { if ((prompt("Esto borra TODOS los datos en todos los dispositivos. Para confirmar, escribí BORRAR.") || "").trim().toUpperCase() !== "BORRAR") return; }
+    else if (!confirm("¿Borrar TODOS los datos? Esta acción no se puede deshacer.")) return;
     const keep = { formUrl: db.config.formUrl, formClave: db.config.formClave, formVersion: db.config.formVersion, hostUrl: db.config.hostUrl, hostClave: db.config.hostClave, hostEstado: db.config.hostEstado, ipc: db.config.ipc, redondeo: db.config.redondeo, msgAumento: db.config.msgAumento, recargos: db.config.recargos, recargosDesde: db.config.recargosDesde, mailAcademia: db.config.mailAcademia };
     db = defaultData(); Object.assign(db.config, keep); save(); go("panel"); toast("Datos borrados");
   },
@@ -1930,7 +1935,7 @@ function restoreBackup(e) {
     try {
       const data = JSON.parse(r.result);
       if (!Array.isArray(data.alumnos) || !Array.isArray(data.pagos)) throw new Error();
-      if (!confirm("Esto reemplaza los datos actuales por los de la copia. ¿Continuar?")) return;
+      if (!confirm(`Esto reemplaza los datos actuales por los de la copia${Nube.activa ? " en todos los dispositivos" : ""}. ¿Continuar?`)) return;
       db = { ...defaultData(), ...data };
       save(); go("panel"); toast("Copia restaurada");
     } catch {
@@ -1968,9 +1973,13 @@ function demoData() {
   });
   return d;
 }
-if (!db.config.recargosDesde) { db.config.recargosDesde = thisPeriod(); save(); }
 
-// Inscripciones cargadas antes de los aumentos automáticos: su cuota ya está al día, aumentan desde ahora
-db.inscripciones.forEach((i) => { if (!i.creada) i.creada = today(); });
-render();
-actualizarIPC();
+function arrancar() {
+  crearFormClave();
+  if (!db.config.recargosDesde) { db.config.recargosDesde = thisPeriod(); save(); }
+  // Inscripciones cargadas antes de los aumentos automáticos: su cuota ya está al día, aumentan desde ahora
+  db.inscripciones.forEach((i) => { if (!i.creada) i.creada = today(); });
+  render();
+  actualizarIPC();
+}
+if (Nube.activa) Nube.iniciar(arrancar); else arrancar();

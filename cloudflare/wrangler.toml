@@ -1,0 +1,11 @@
+name = "academia-zulana"
+main = "worker.js"
+compatibility_date = "2026-10-01"
+
+[vars]
+ORIGENES = "https://macarenakd.github.io"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "academia-zulana"
+database_id = "9b53e91b-1e89-48de-83bf-3caa8136ae5f"
