@@ -331,7 +331,7 @@ const Nube = (() => {
       title: "Dar acceso a otra persona",
       okText: "Crear código",
       body: `<div class="form-grid">${field("Mail de la persona *", '<input name="email" type="email" required>', true)}
-        ${field("Permiso", '<select name="rol"><option value="usuario">Usa la app, sin ver los totales del Panel</option><option value="admin">Titular: ve todo y administra los accesos</option></select>', true)}</div>
+        ${field("Permiso", '<select name="rol"><option value="usuario">Usa la app, sin ver los totales</option><option value="admin">Titular: ve todo y administra los accesos</option></select>', true)}</div>
         <p class="muted">Si esa persona ya tiene cuenta, el código le sirve para poner una contraseña nueva.</p>`,
       onSubmit: (d) => { invitar(d); return false; },
     });
@@ -349,7 +349,7 @@ const Nube = (() => {
     } catch (e) { toast(textoError(e)); }
   }
 
-  // Los cuatro números del Panel los ve solo quien administra la app
+  // Los cuatro números del Panel y el total de Pagos los ve solo quien administra la app
   const esTitular = () => !activa || ses?.usuario.rol === "admin";
 
   return { activa, esTitular, iniciar, cambio, tarjeta, enlazar, sincronizar };

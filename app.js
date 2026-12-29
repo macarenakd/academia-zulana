@@ -787,7 +787,7 @@ function viewPagos() {
     </div>
   </div>
   <div class="kpis">
-    <div class="kpi dark"><div class="label">Total ${ui.pagosMes ? periodLabel(ui.pagosMes) : "histórico"}</div><div class="value">${money(total)}</div></div>
+    ${Nube.esTitular() ? `<div class="kpi dark"><div class="label">Total ${ui.pagosMes ? periodLabel(ui.pagosMes) : "histórico"}</div><div class="value">${money(total)}</div></div>` : ""}
     ${Object.entries(porMetodo).map(([m, v]) => `<div class="kpi"><div class="label">${esc(m)}</div><div class="value">${money(v)}</div></div>`).join("")}
   </div>
   <div class="card">${tablaPagos(pagos, false)}</div>`;
