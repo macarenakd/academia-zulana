@@ -260,7 +260,7 @@ async function guardar(req, DB, u) {
   const { cambios } = await cuerpo(req);
   if (!Array.isArray(cambios) || !cambios.length || cambios.length > MAX_CAMBIOS) throw new Falla(400, "formato");
   const vistos = new Set();
-  const filas = cambios.map((c) => {
+  let filas = cambios.map((c) => {
     const [col, id, base, dato] = Array.isArray(c) ? c : [];
     const k = `${col}/${id}`;
     if (!COLECCIONES.includes(col) || typeof id !== "string" || !/^[\w.-]{1,80}$/.test(id) || !Number.isInteger(base) || vistos.has(k)) throw new Falla(400, "formato");
@@ -268,6 +268,9 @@ async function guardar(req, DB, u) {
     vistos.add(k);
     return { col, id, base, json: dato === null ? null : JSON.stringify(dato) };
   });
+  // Los ajustes los cambia solo la titular: lo que mande otro usuario vuelve como no aceptado y el resto se guarda igual
+  if (u.rol !== "admin") filas = filas.filter((f) => f.col !== "config");
+  if (!filas.length) return { rev: null, aceptados: [] };
   // Todo en una transacción. Solo se guarda lo que partió de la última versión;
   // lo demás se devuelve como no aceptado y el dispositivo lo combina y reintenta.
   // En el mismo paso queda anotado quién hizo cada cambio, según su sesión.

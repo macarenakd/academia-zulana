@@ -41,10 +41,14 @@ const Nube = (() => {
     for (const p of Object.keys(x)) delete x[p];
     Object.assign(x, dato);
   };
+  // Los ajustes los cambia solo la titular. En los demás dispositivos la app completa algunos sola (IPC, estado del
+  // envío de mails): eso queda ahí, no se envía, y siempre manda lo que llega de la nube.
+  let limitado = false; // se recuerda aunque venza la sesión, para no perder ajustes de la titular sin enviar
+  const ajeno = (k) => { if (ses) limitado = !esTitular(); return limitado && k.startsWith("config/"); };
   const pendientes = (ahora = registros(db)) => {
     const p = [];
-    for (const [k, j] of ahora) if (base.get(k) !== j) p.push([k, j]);
-    for (const k of base.keys()) if (!ahora.has(k)) p.push([k, null]);
+    for (const [k, j] of ahora) if (base.get(k) !== j && !ajeno(k)) p.push([k, j]);
+    for (const k of base.keys()) if (!ahora.has(k) && !ajeno(k)) p.push([k, null]);
     return p;
   };
 
@@ -93,7 +97,7 @@ const Nube = (() => {
   function recibir([c, id, rev, dato], locales) {
     const k = `${c}/${id}`;
     const antes = base.get(k), local = locales.get(k);
-    const tocado = local !== antes;
+    const tocado = local !== antes && !ajeno(k);
     revs[k] = rev;
     if (dato === null) { base.delete(k); if (local !== undefined) { quitar(k); return true; } return false; }
     const nuevo = JSON.stringify(dato);
@@ -199,7 +203,9 @@ const Nube = (() => {
     estado = e;
     const el = $("#nube-estado");
     el.hidden = !ses;
+    $("#nube-salir").hidden = !ses;
     $("#tab-movimientos").hidden = !ses || !esTitular();
+    $("#tab-ajustes").hidden = !!ses && !esTitular();
     el.className = `nube-estado ${e}`;
     el.textContent = TEXTOS[e] || "";
   }
@@ -286,6 +292,7 @@ const Nube = (() => {
   }
   function iniciar(fn) {
     alEmpezar = fn;
+    $("#nube-salir").onclick = () => { if (confirm("¿Cerrar sesión en este dispositivo?")) salir(); };
     document.addEventListener("visibilitychange", () => { if (!document.hidden || pendientes().length) sincronizar(); else clearTimeout(timer); });
     window.addEventListener("online", () => sincronizar());
     setInterval(() => { if (pintarPendiente && ses) pintar(); }, 1500);
@@ -314,7 +321,6 @@ const Nube = (() => {
         ${u.rol === "admin" ? '<button class="btn bordo" id="nube-invitar">Dar acceso a otra persona</button>' : ""}
         ${localStorage.getItem(RESPALDO_KEY) ? '<button class="btn ghost" id="nube-respaldo">Descargar lo que había antes en este dispositivo</button>' : ""}
         ${u.rol === "admin" ? '<button class="btn ghost" data-go="movimientos">Ver movimientos</button>' : ""}
-        <button class="btn link danger" id="nube-salir">Cerrar sesión</button>
       </div>
     </div>`;
   }
@@ -439,8 +445,7 @@ const Nube = (() => {
 
   function enlazar() {
     enlazarMovimientos();
-    if (!$("#nube-salir")) return;
-    $("#nube-salir").onclick = salir;
+    if (!$("#nube-usuarios")) return;
     const r = $("#nube-respaldo");
     if (r) r.onclick = () => download(`zulana-anterior-${today()}.json`, localStorage.getItem(RESPALDO_KEY), "application/json");
     const i = $("#nube-invitar");

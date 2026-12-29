@@ -404,7 +404,7 @@ function cardAumentos() {
     <h2>Aumentos del mes</h2>
     <p class="muted">${ipcMes ? `Aumento de ${mesNom(mes)}: IPC de ${ipcMes.meses.map(mesNom).join(", ")} = <strong>+${pctFmt(ipcMes.pct)}</strong>. Se aplica solo a cada alumno que cumple 3 meses.` : "Todavía no hay IPC suficiente para calcular el aumento de este mes."} ${err ? `<span class="badge warn">${esc(err)}</span>` : ""}</p>
     ${delMes.length ? tabla(delMes) : '<div class="empty">Ningún alumno tiene aumento este mes.</div>'}
-    ${sinIPC.length ? `<p class="muted"><span class="badge warn">${sinIPC.length} aumento${sinIPC.length === 1 ? "" : "s"} esperando el IPC</span> Se aplican solos cuando esté el dato, o cargalo a mano en Ajustes.</p>` : ""}
+    ${sinIPC.length ? `<p class="muted"><span class="badge warn">${sinIPC.length} aumento${sinIPC.length === 1 ? "" : "s"} esperando el IPC</span> Se aplican solos cuando esté el dato${Nube.esTitular() ? ", o cargalo a mano en Ajustes" : ""}.</p>` : ""}
     ${proximos.length ? `<h3 class="form-sub">Aumentan en ${periodLabel(prox)} (estimado)</h3>${tabla(proximos)}<p class="muted">Valor estimado con el IPC publicado hoy. Se confirma solo el 1 de ${mesNom(prox).toLowerCase()}.</p>` : ""}
   </div>`;
 }
@@ -458,6 +458,7 @@ $("#tabs").addEventListener("click", (e) => {
   go(b.dataset.view);
 });
 function go(view) {
+  if (view === "ajustes" && !Nube.esTitular()) view = "panel"; // los ajustes son solo de la titular
   currentView = view;
   document.querySelectorAll("#tabs button").forEach((b) => b.classList.toggle("active", b.dataset.view === view));
   render();
@@ -1294,7 +1295,7 @@ async function buscarFormularioOnline(form) {
   const res = $("#al-online-res");
   const cfg = db.config;
   if (!cfg.formUrl || !cfg.formClave) {
-    res.innerHTML = `<p class="muted">Primero conectá la planilla del formulario en <strong>Ajustes → Formulario online</strong>.</p>`;
+    res.innerHTML = Nube.esTitular() ? '<p class="muted">Primero conectá la planilla del formulario en <strong>Ajustes → Formulario online</strong>.</p>' : '<p class="muted">Todavía no está conectada la planilla del formulario. La conecta la titular desde Ajustes.</p>';
     return;
   }
   const nom = form.nombre.value.trim(), ape = form.apellido.value.trim(), dni = form.dni.value.replace(/\D/g, "");
@@ -1977,7 +1978,7 @@ function demoData() {
 }
 
 function arrancar() {
-  crearFormClave();
+  if (Nube.esTitular()) crearFormClave();
   if (!db.config.recargosDesde) { db.config.recargosDesde = thisPeriod(); save(); }
   // Inscripciones cargadas antes de los aumentos automáticos: su cuota ya está al día, aumentan desde ahora
   db.inscripciones.forEach((i) => { if (!i.creada) i.creada = today(); });
