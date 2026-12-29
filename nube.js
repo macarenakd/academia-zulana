@@ -349,7 +349,7 @@ const Nube = (() => {
     } catch (e) { toast(textoError(e)); }
   }
 
-  // Los cuatro números del Panel y el total de Pagos los ve solo quien administra la app
+  // Los cuatro números del Panel y los totales de Pagos los ve solo quien administra la app
   const esTitular = () => !activa || ses?.usuario.rol === "admin";
 
   return { activa, esTitular, iniciar, cambio, tarjeta, enlazar, sincronizar };
