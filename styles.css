@@ -494,3 +494,15 @@ dialog.popup .modal-actions { display: none !important; }
 }
 .btn-volver:hover { background: var(--bordo); color: #fff; }
 @media (max-width: 860px) { .btn-volver { width: 44px; height: 44px; margin-top: 0; } }
+
+/* Pagos: botones alineados en columnas (Enviar/Reenviar mail con el mismo ancho) */
+@media (min-width: 861px) {
+  td.acciones-pago { text-align: left; }
+  td.acciones-pago .btn { min-width: 0; text-align: center; }
+  td.acciones-pago [data-act="mail-recibo"] { min-width: 132px; }
+  td.acciones-pago [data-act="recibo"] { min-width: 86px; }
+}
+@media (max-width: 860px) {
+  td.acciones-pago { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  td.acciones-pago .btn { width: 100%; margin: 0; }
+}

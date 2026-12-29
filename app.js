@@ -16,7 +16,7 @@ const defaultData = () => ({
 let db = load();
 if (!db.config.formClave) { db.config.formClave = [...crypto.getRandomValues(new Uint8Array(12))].map((b) => b.toString(16).padStart(2, "0")).join(""); save(); }
 let currentView = "panel";
-const ui = { alumnosQ: "", pagosMes: "", cuotasFiltro: "todas", cuotasQ: "", cuotasCursoQ: "", cuotasCursoId: "", cuotasCursoAbierto: false, alumnosEstado: "activos" };
+const ui = { alumnosQ: "", pagosMes: "", pagosQ: "", cuotasFiltro: "todas", cuotasQ: "", cuotasCursoQ: "", cuotasCursoId: "", cuotasCursoAbierto: false, alumnosEstado: "activos" };
 
 /* ---------------- Persistencia ---------------- */
 function load() {
@@ -708,12 +708,12 @@ function cardAlumnosDelCurso(cursos) {
 const FILTRADO = {
   alumnos: () => !!ui.alumnosQ || ui.alumnosEstado !== "activos",
   cuotas: () => !!(ui.cuotasQ || ui.cuotasCursoQ || ui.cuotasCursoId) || ui.cuotasFiltro !== "todas",
-  pagos: () => !!ui.pagosMes,
+  pagos: () => !!(ui.pagosMes || ui.pagosQ),
 };
 const LIMPIAR_FILTRO = {
   alumnos: () => Object.assign(ui, { alumnosQ: "", alumnosEstado: "activos" }),
   cuotas: () => Object.assign(ui, { cuotasQ: "", cuotasCursoQ: "", cuotasCursoId: "", cuotasCursoAbierto: false, cuotasFiltro: "todas" }),
-  pagos: () => Object.assign(ui, { pagosMes: "" }),
+  pagos: () => Object.assign(ui, { pagosMes: "", pagosQ: "" }),
 };
 const tituloVista = (vista, texto) => `<div class="titulo-vista">${FILTRADO[vista]() ? `<button class="btn-volver" data-act="volver-filtro" data-vista="${vista}" title="Volver a la lista completa" aria-label="Volver a la lista completa"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 12H5M11 6l-6 6 6 6"/></svg></button>` : ""}<h1>${texto}</h1></div>`;
 
@@ -768,6 +768,8 @@ function viewPagos() {
   const meses = [...new Set(db.pagos.map((p) => p.fecha.slice(0, 7)))].sort().reverse();
   let pagos = [...db.pagos];
   if (ui.pagosMes) pagos = pagos.filter((p) => p.fecha.slice(0, 7) === ui.pagosMes);
+  const qp = norm(ui.pagosQ);
+  if (qp) pagos = pagos.filter((p) => { const ins = inscById(p.inscripcionId); const a = ins && alumnoById(ins.alumnoId); return qp.split(" ").every((w) => norm(`${nombreAlumno(a)} ${a?.dni || ""}`).includes(w)); });
   pagos.sort((a, b) => (b.fecha + b.id).localeCompare(a.fecha + a.id));
   const total = pagos.reduce((s, p) => s + Number(p.monto), 0);
   const porMetodo = {};
@@ -776,6 +778,7 @@ function viewPagos() {
   <div class="view-head">
     ${tituloVista("pagos", "Pagos")}
     <div class="toolbar">
+      <input type="search" id="q-pagos" placeholder="Buscar alumno" value="${esc(ui.pagosQ)}">
       <select id="f-pagos"><option value="">Todos los meses</option>${meses.map((m) => `<option value="${m}" ${ui.pagosMes === m ? "selected" : ""}>${periodLabel(m)}</option>`).join("")}</select>
       <button class="btn ghost" data-act="exportar-csv">Exportar CSV</button>
       <button class="btn bordo" data-act="nuevo-pago">+ Registrar pago</button>
@@ -804,7 +807,7 @@ function tablaPagos(pagos, compacto) {
           <td>${periodLabel(p.periodo)}</td>
           ${compacto ? "" : `<td>${esc(p.metodo)}</td>`}
           <td class="num">${money(p.monto)}</td>
-          ${compacto ? "" : `<td class="actions"><button class="btn link gris" data-act="recibo" data-id="${p.id}">Recibo</button><button class="btn link gris" data-act="mail-recibo" data-id="${p.id}" title="${p.enviado ? `Enviado a ${esc(p.enviado.a)} el ${fmtDate(p.enviado.fecha)}` : "Enviar el recibo al mail del alumno"}">${p.enviado ? "Reenviar mail" : "Enviar mail"}</button><button class="btn link gris" data-act="fecha-pago" data-id="${p.id}">Cambiar fecha</button><button class="btn link danger" data-act="borrar-pago" data-id="${p.id}">Anular</button></td>`}
+          ${compacto ? "" : `<td class="actions acciones-pago"><button class="btn link gris" data-act="recibo" data-id="${p.id}">Recibo</button><button class="btn link gris" data-act="mail-recibo" data-id="${p.id}" title="${p.enviado ? `Enviado a ${esc(p.enviado.a)} el ${fmtDate(p.enviado.fecha)}` : "Enviar el recibo al mail del alumno"}">${p.enviado ? "Reenviar mail" : "Enviar mail"}</button><button class="btn link gris" data-act="fecha-pago" data-id="${p.id}">Cambiar fecha</button><button class="btn link danger" data-act="borrar-pago" data-id="${p.id}">Anular</button></td>`}
         </tr>`;
       })
       .join("")}</tbody></table></div>`;
@@ -996,6 +999,8 @@ function bind() {
   $("#app").querySelectorAll("[data-go]").forEach((el) => el.addEventListener("click", () => go(el.dataset.go)));
   const qa = $("#q-alumnos");
   if (qa) qa.oninput = (e) => { ui.alumnosQ = e.target.value; rerenderKeepFocus("#q-alumnos"); };
+  const qpg = $("#q-pagos");
+  if (qpg) qpg.oninput = (e) => { ui.pagosQ = e.target.value; rerenderKeepFocus("#q-pagos"); };
   const qc = $("#q-cuotas");
   if (qc) qc.oninput = (e) => { ui.cuotasQ = e.target.value; rerenderKeepFocus("#q-cuotas"); };
   const qcc = $("#q-curso-cuotas");
