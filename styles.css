@@ -485,3 +485,12 @@ dialog.popup .modal-actions { display: none !important; }
   }
   tbody tr:has(> td.td-nombre) > td:first-child:not(.td-nombre)::before { display: block; }
 }
+
+/* Flecha "volver" al lado del título cuando hay un filtro puesto */
+.titulo-vista { display: flex; align-items: flex-start; gap: 12px; }
+.btn-volver {
+  display: grid; place-items: center; width: 42px; height: 42px; margin-top: 4px; padding: 0; flex: none;
+  border-radius: 50%; border: 1.5px solid var(--bordo); background: #fff; color: var(--bordo); cursor: pointer;
+}
+.btn-volver:hover { background: var(--bordo); color: #fff; }
+@media (max-width: 860px) { .btn-volver { width: 44px; height: 44px; margin-top: 0; } }
