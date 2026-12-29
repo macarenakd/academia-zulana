@@ -842,11 +842,11 @@ function viewAjustes() {
         <button class="btn dark" data-act="backup">Descargar copia</button>
         <label class="btn ghost">Restaurar copia<input type="file" id="restore" accept="application/json" hidden></label>
       </div>
-      <hr style="border:none;border-top:1px solid var(--linea);margin:18px 0">
+      ${Nube.esTitular() ? `<hr style="border:none;border-top:1px solid var(--linea);margin:18px 0">
       <div class="toolbar">
         ${Nube.activa ? "" : '<button class="btn ghost" data-act="demo">Cargar datos de ejemplo</button>'}
         <button class="btn link danger" data-act="reset">Borrar todo</button>
-      </div>
+      </div>` : ""}
     </div>
   </div>
   ${cardIPC()}
@@ -1154,6 +1154,7 @@ const actions = {
     db = demoData(); Object.assign(db.config, keep); save(); go("panel"); toast("Datos de ejemplo cargados");
   },
   reset: () => {
+    if (!Nube.esTitular()) return toast("Solo la titular puede borrar todo");
     if (Nube.activa) { if ((prompt("Esto borra TODOS los datos en todos los dispositivos. Para confirmar, escribí BORRAR.") || "").trim().toUpperCase() !== "BORRAR") return; }
     else if (!confirm("¿Borrar TODOS los datos? Esta acción no se puede deshacer.")) return;
     const keep = { formUrl: db.config.formUrl, formClave: db.config.formClave, formVersion: db.config.formVersion, hostUrl: db.config.hostUrl, hostClave: db.config.hostClave, hostEstado: db.config.hostEstado, ipc: db.config.ipc, redondeo: db.config.redondeo, msgAumento: db.config.msgAumento, recargos: db.config.recargos, recargosDesde: db.config.recargosDesde, mailAcademia: db.config.mailAcademia };
