@@ -3,7 +3,7 @@ main = "worker.js"
 compatibility_date = "2026-10-01"
 
 [vars]
-ORIGENES = "https://macarenakd.github.io"
+ORIGENES = "https://macarenakd.github.io,https://app.academiazulana.com"
 
 [[d1_databases]]
 binding = "DB"

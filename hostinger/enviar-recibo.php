@@ -8,7 +8,7 @@ declare(strict_types=1);
 
 // Solo responde a la app
 $origen = $_SERVER['HTTP_ORIGIN'] ?? '';
-$permitidos = ['https://macarenakd.github.io'];
+$permitidos = ['https://app.academiazulana.com', 'https://macarenakd.github.io'];
 header('Content-Type: application/json; charset=utf-8');
 if (in_array($origen, $permitidos, true)) { header('Access-Control-Allow-Origin: ' . $origen); header('Vary: Origin'); }
 

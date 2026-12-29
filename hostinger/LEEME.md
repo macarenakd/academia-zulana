@@ -23,7 +23,7 @@ Hay que subir dos archivos al hosting, una sola vez.
 
 - La contraseña del mail queda solo en Hostinger, fuera de la carpeta pública. No está en la app ni en GitHub.
 - Sin la clave secreta, el archivo no envía nada.
-- Solo responde a la app (https://macarenakd.github.io).
+- Solo responde a la app (https://app.academiazulana.com y, durante el cambio de link, https://macarenakd.github.io).
 - Como máximo envía 40 mails por hora y 200 por día. Los números se cambian en `config-recibos.php`.
 - El texto del mail se arma en el servidor y no acepta texto de afuera. Así no sirve para mandar spam.
 - Si cambiás la contraseña del mail, actualizala en `config-recibos.php`.
