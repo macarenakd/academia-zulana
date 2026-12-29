@@ -579,7 +579,7 @@ function viewAlumnos() {
     .sort((a, b) => nombreAlumno(a).localeCompare(nombreAlumno(b)));
   return `
   <div class="view-head">
-    <h1>Alumnos</h1>
+    ${tituloVista("alumnos", "Alumnos")}
     <div class="toolbar">
       <input type="search" id="q-alumnos" placeholder="Buscar por nombre, DNI o teléfono" value="${esc(ui.alumnosQ)}">
       <select id="f-alumnos">${[["activos", "Activos"], ["inactivos", "Inactivos"], ["todos", "Todos"]].map(([v, t]) => `<option value="${v}" ${ui.alumnosEstado === v ? "selected" : ""}>${t}</option>`).join("")}</select>
@@ -704,6 +704,19 @@ function cardAlumnosDelCurso(cursos) {
   </div>`;
 }
 
+// Flecha para volver a la lista completa cuando hay un filtro puesto
+const FILTRADO = {
+  alumnos: () => !!ui.alumnosQ || ui.alumnosEstado !== "activos",
+  cuotas: () => !!(ui.cuotasQ || ui.cuotasCursoQ || ui.cuotasCursoId) || ui.cuotasFiltro !== "todas",
+  pagos: () => !!ui.pagosMes,
+};
+const LIMPIAR_FILTRO = {
+  alumnos: () => Object.assign(ui, { alumnosQ: "", alumnosEstado: "activos" }),
+  cuotas: () => Object.assign(ui, { cuotasQ: "", cuotasCursoQ: "", cuotasCursoId: "", cuotasCursoAbierto: false, cuotasFiltro: "todas" }),
+  pagos: () => Object.assign(ui, { pagosMes: "" }),
+};
+const tituloVista = (vista, texto) => `<div class="titulo-vista">${FILTRADO[vista]() ? `<button class="btn-volver" data-act="volver-filtro" data-vista="${vista}" title="Volver a la lista completa" aria-label="Volver a la lista completa"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 12H5M11 6l-6 6 6 6"/></svg></button>` : ""}<h1>${texto}</h1></div>`;
+
 function viewCuotas() {
   const q = ui.cuotasQ.toLowerCase();
   const cursosF = cursosFiltroCuotas();
@@ -716,7 +729,7 @@ function viewCuotas() {
   const opt = (v, t) => `<option value="${v}" ${ui.cuotasFiltro === v ? "selected" : ""}>${t}</option>`;
   return `
   <div class="view-head">
-    <h1>Cuotas</h1>
+    ${tituloVista("cuotas", "Cuotas")}
     <div class="toolbar">
       <div class="filtro-curso">
         <input type="search" id="q-curso-cuotas" placeholder="Filtrar por curso" autocomplete="off" value="${esc(ui.cuotasCursoQ)}">
@@ -761,7 +774,7 @@ function viewPagos() {
   pagos.forEach((p) => (porMetodo[p.metodo] = (porMetodo[p.metodo] || 0) + Number(p.monto)));
   return `
   <div class="view-head">
-    <h1>Pagos</h1>
+    ${tituloVista("pagos", "Pagos")}
     <div class="toolbar">
       <select id="f-pagos"><option value="">Todos los meses</option>${meses.map((m) => `<option value="${m}" ${ui.pagosMes === m ? "selected" : ""}>${periodLabel(m)}</option>`).join("")}</select>
       <button class="btn ghost" data-act="exportar-csv">Exportar CSV</button>
@@ -1023,6 +1036,7 @@ function rerenderKeepFocus(sel) {
 }
 
 const actions = {
+  "volver-filtro": ({ vista }) => { LIMPIAR_FILTRO[vista](); render(); window.scrollTo(0, 0); },
   "nuevo-alumno": () => formAlumno(),
   "editar-alumno": ({ id }) => formAlumno(alumnoById(id)),
   "ficha-alumno": ({ id }) => fichaAlumno(id),
