@@ -1,0 +1,353 @@
+/* =========================================================
+   Sincronización con la nube (Cloudflare)
+   La app sigue trabajando con los datos del navegador; esto los
+   mantiene iguales en todos los dispositivos. Sin conexión se puede
+   seguir cargando: los cambios se envían cuando vuelve.
+   Usa db, save, render, toast, etc. de app.js.
+   ========================================================= */
+const Nube = (() => {
+  const url = (typeof NUBE_URL === "string" ? NUBE_URL : "").replace(/\/+$/, "");
+  const activa = !!url;
+  const SESION_KEY = "zulana-nube-sesion", ESTADO_KEY = "zulana-nube-estado", RESPALDO_KEY = "zulana-respaldo-local";
+  const COLS = ["cursos", "alumnos", "inscripciones", "pagos"];
+  const leerLS = (k) => { try { return JSON.parse(localStorage.getItem(k)); } catch { return null; } };
+
+  let ses = activa ? leerLS(SESION_KEY) : null; // { token, usuario }
+  let cursor = 0;          // último cambio de la nube que ya tenemos
+  let revs = {};           // "col/id" → número de cambio
+  let base = new Map();    // "col/id" → JSON tal como está en la nube
+  let enCurso = null, otraVez = false, timer = null, pintarPendiente = false, iniciada = false, estado = "";
+  let alEmpezar = () => {};
+
+  /* ----- La base de la app vista como registros sueltos ----- */
+  const registros = (d) => {
+    const m = new Map();
+    for (const [k, v] of Object.entries(d.config || {})) if (v !== undefined) m.set(`config/${k}`, JSON.stringify({ v }));
+    for (const c of COLS) for (const x of d[c] || []) m.set(`${c}/${x.id}`, JSON.stringify(x));
+    return m;
+  };
+  const partir = (k) => { const i = k.indexOf("/"); return [k.slice(0, i), k.slice(i + 1)]; };
+  const quitar = (k) => {
+    const [c, id] = partir(k);
+    if (c === "config") delete db.config[id];
+    else { const i = db[c].findIndex((x) => x.id === id); if (i >= 0) db[c].splice(i, 1); }
+  };
+  // Cambia el objeto en su lugar: si hay un formulario abierto con ese alumno, sigue apuntando al mismo
+  const poner = (k, dato) => {
+    const [c, id] = partir(k);
+    if (c === "config") { db.config[id] = dato.v; return; }
+    const x = db[c].find((y) => y.id === id);
+    if (!x) { db[c].push(dato); return; }
+    for (const p of Object.keys(x)) delete x[p];
+    Object.assign(x, dato);
+  };
+  const pendientes = (ahora = registros(db)) => {
+    const p = [];
+    for (const [k, j] of ahora) if (base.get(k) !== j) p.push([k, j]);
+    for (const k of base.keys()) if (!ahora.has(k)) p.push([k, null]);
+    return p;
+  };
+
+  /* ----- Memoria en este dispositivo ----- */
+  function recordar() {
+    // De lo que falta enviar se guarda cómo estaba en la nube; el resto es igual a lo que ya hay en la app
+    const falta = {};
+    for (const [k] of pendientes()) falta[k] = base.get(k) ?? null;
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(db));
+    localStorage.setItem(ESTADO_KEY, JSON.stringify({ cursor, revs, falta }));
+  }
+  function recuperar() {
+    const e = leerLS(ESTADO_KEY), d = leerLS(STORAGE_KEY);
+    base = new Map(); revs = {}; cursor = 0;
+    if (!e || !d) return false; // si se perdieron los datos locales se vuelve a bajar todo, nunca se interpreta como borrado
+    base = registros(d);
+    for (const [k, j] of Object.entries(e.falta || {})) j === null ? base.delete(k) : base.set(k, j);
+    revs = e.revs || {}; cursor = e.cursor || 0;
+    return true;
+  }
+
+  /* ----- Servidor ----- */
+  async function pedir(metodo, ruta, datos) {
+    let r;
+    try {
+      r = await fetch(url + ruta, {
+        method: metodo, cache: "no-store", signal: AbortSignal.timeout(30000),
+        headers: { ...(ses ? { Authorization: `Bearer ${ses.token}` } : {}), ...(datos ? { "Content-Type": "application/json" } : {}) },
+        body: datos ? JSON.stringify(datos) : undefined,
+      });
+    } catch { throw Object.assign(new Error("red"), { codigo: "red" }); }
+    const d = await r.json().catch(() => null);
+    if (!r.ok || !d) throw Object.assign(new Error("error"), { codigo: d?.error || "servidor", status: r.status });
+    return d;
+  }
+  // La contraseña no sale del dispositivo: se manda una clave derivada de ella
+  async function derivar(email, pass) {
+    const te = new TextEncoder();
+    const k = await crypto.subtle.importKey("raw", te.encode(pass.normalize("NFKC")), "PBKDF2", false, ["deriveBits"]);
+    const b = await crypto.subtle.deriveBits({ name: "PBKDF2", hash: "SHA-256", iterations: 600000, salt: te.encode(`academia-zulana|${email.trim().toLowerCase()}`) }, k, 256);
+    return [...new Uint8Array(b)].map((x) => x.toString(16).padStart(2, "0")).join("");
+  }
+
+  /* ----- Sincronizar ----- */
+  // Un cambio que llega de la nube. Si acá también se tocó ese registro, se combinan campo por campo.
+  function recibir([c, id, rev, dato], locales) {
+    const k = `${c}/${id}`;
+    const antes = base.get(k), local = locales.get(k);
+    const tocado = local !== antes;
+    revs[k] = rev;
+    if (dato === null) { base.delete(k); if (local !== undefined) { quitar(k); return true; } return false; }
+    const nuevo = JSON.stringify(dato);
+    base.set(k, nuevo);
+    if (nuevo === local) return false;
+    if (!tocado) { poner(k, dato); return true; }
+    if (local === undefined) return false; // se borró acá: el borrado se envía después
+    const mio = JSON.parse(local), era = antes ? JSON.parse(antes) : null, junto = { ...dato };
+    if (era) for (const p of new Set([...Object.keys(mio), ...Object.keys(era)])) {
+      if (JSON.stringify(mio[p]) === JSON.stringify(era[p])) continue;
+      if (p in mio) junto[p] = mio[p]; else delete junto[p];
+    }
+    poner(k, junto);
+    return true;
+  }
+  async function bajar() {
+    let cambio = false, mas = true;
+    while (mas) {
+      const d = await pedir("GET", `/api/datos?desde=${cursor}`);
+      const locales = registros(db);
+      for (const r of d.registros) if (recibir(r, locales)) cambio = true;
+      cursor = d.hasta; mas = d.mas;
+      recordar();
+    }
+    return cambio;
+  }
+  async function subir() {
+    let rechazados = false;
+    const cola = pendientes();
+    while (cola.length) {
+      const lote = [];
+      for (let peso = 0; cola.length && lote.length < 200 && (!lote.length || peso + (cola[0][1]?.length || 0) < 400000);) { const x = cola.shift(); peso += x[1]?.length || 0; lote.push(x); }
+      const d = await pedir("POST", "/api/datos", { cambios: lote.map(([k, j]) => [...partir(k), revs[k] || 0, j === null ? null : JSON.parse(j)]) });
+      const ok = new Set(d.aceptados.map(([c, id]) => `${c}/${id}`));
+      for (const [k, j] of lote) {
+        if (!ok.has(k)) { rechazados = true; continue; }
+        revs[k] = d.rev;
+        if (j === null) base.delete(k); else base.set(k, j);
+      }
+      recordar();
+    }
+    return rechazados;
+  }
+  function sincronizar() {
+    if (!activa || !ses) return Promise.resolve(false);
+    if (enCurso) { otraVez = true; return enCurso; }
+    clearTimeout(timer);
+    enCurso = (async () => {
+      try {
+        let cambio = await bajar();
+        for (let i = 0; i < 5 && pendientes().length; i++) {
+          mostrar("guardando");
+          if (!(await subir())) break;
+          cambio = (await bajar()) || cambio;
+        }
+        mostrar(pendientes().length ? "guardando" : "ok");
+        if (cambio && iniciada) pintar();
+        return true;
+      } catch (e) {
+        if (e.codigo === "sesion") { ses = null; localStorage.removeItem(SESION_KEY); pantallaEntrar("Tu sesión venció. Entrá de nuevo; lo que cargaste sigue guardado."); }
+        else { if (!e.codigo) console.error(e); mostrar(e.codigo === "red" ? "sinred" : "error"); }
+        return false;
+      } finally {
+        enCurso = null;
+        const ya = otraVez; otraVez = false;
+        programar(ya ? 300 : 20000);
+      }
+    })();
+    return enCurso;
+  }
+  function programar(ms) {
+    clearTimeout(timer);
+    if (ses && !document.hidden) timer = setTimeout(sincronizar, ms);
+  }
+  // Lo llama save() cada vez que la app guarda algo
+  function cambio() {
+    if (!iniciada) return;
+    recordar(); // también con la sesión vencida, para que lo cargado se envíe al volver a entrar
+    if (!ses || !pendientes().length) return;
+    mostrar("guardando");
+    if (enCurso) otraVez = true; else programar(600);
+  }
+  // No se redibuja la pantalla mientras alguien escribe o tiene una ventana abierta
+  function pintar() {
+    const f = document.activeElement;
+    const ocupado = $("#modal").open || currentView === "ajustes" || (f && $("#app").contains(f) && /^(INPUT|SELECT|TEXTAREA)$/.test(f.tagName));
+    pintarPendiente = ocupado;
+    if (!ocupado) render();
+  }
+
+  /* ----- Pantallas ----- */
+  const TEXTOS = { ok: "Guardado en la nube", guardando: "Guardando…", sinred: "Sin conexión: se guarda al volver", error: "No se pudo guardar en la nube. Reintentando…" };
+  function mostrar(e) {
+    estado = e;
+    const el = $("#nube-estado");
+    el.hidden = !ses;
+    el.className = `nube-estado ${e}`;
+    el.textContent = TEXTOS[e] || "";
+  }
+  const ERRORES = {
+    red: "No hay conexión con el servidor. Revisá internet y probá de nuevo.",
+    datos: "El mail o la contraseña no coinciden.",
+    codigo: "El código no sirve: ya se usó, venció o es de otro mail.",
+    intentos: "Demasiados intentos. Esperá 15 minutos y probá de nuevo.",
+    email: "Revisá el mail.",
+    propio: "No podés quitar tu propia cuenta.",
+  };
+  const textoError = (e) => ERRORES[e.codigo] || "Algo falló. Probá de nuevo.";
+
+  function pantallaEntrar(aviso = "", crear = false) {
+    if ($("#modal").open) $("#modal").close();
+    document.body.classList.add("sin-sesion");
+    mostrar("");
+    $("#app").innerHTML = `<form class="card entrar" id="f-entrar">
+      <img src="${LOGO_SRC}" alt="Zulana">
+      <h2>${crear ? "Crear tu cuenta" : "Entrar"}</h2>
+      ${aviso ? `<p class="muted">${esc(aviso)}</p>` : ""}
+      ${crear ? `<div class="field"><label>Código de acceso</label><input name="codigo" required autocomplete="off" autocapitalize="off" spellcheck="false"></div>
+      <div class="field"><label>Nombre</label><input name="nombre" required maxlength="80" autocomplete="name"></div>` : ""}
+      <div class="field"><label>Mail</label><input name="email" type="email" required autocomplete="username"></div>
+      <div class="field"><label>Contraseña${crear ? " (10 caracteres o más)" : ""}</label><input name="pass" type="password" required ${crear ? 'minlength="10"' : ""} autocomplete="${crear ? "new-password" : "current-password"}"></div>
+      ${crear ? `<div class="field"><label>Repetir contraseña</label><input name="pass2" type="password" required autocomplete="new-password"></div>` : ""}
+      <p class="entrar-error" id="entrar-error" role="alert"></p>
+      <button class="btn bordo" type="submit">${crear ? "Crear cuenta" : "Entrar"}</button>
+      <button class="btn link" type="button" id="entrar-otro">${crear ? "Ya tengo cuenta" : "Tengo un código de acceso"}</button>
+      ${crear ? "" : `<p class="muted">¿Olvidaste la contraseña? Pedile un código nuevo a quien administra la app.</p>`}
+    </form>`;
+    $("#entrar-otro").onclick = () => pantallaEntrar("", !crear);
+    $("#f-entrar").onsubmit = async (ev) => {
+      ev.preventDefault();
+      const d = Object.fromEntries(new FormData(ev.target).entries());
+      const error = (t) => { $("#entrar-error").textContent = t; };
+      if (crear && d.pass !== d.pass2) return error("Las contraseñas no son iguales.");
+      const boton = ev.target.querySelector("[type=submit]");
+      boton.disabled = true; error("");
+      try {
+        const clave = await derivar(d.email, d.pass);
+        const r = await pedir("POST", crear ? "/api/alta" : "/api/entrar", { email: d.email, clave, codigo: d.codigo, nombre: d.nombre });
+        ses = { token: r.token, usuario: r.usuario };
+        await primerIngreso();
+        localStorage.setItem(SESION_KEY, JSON.stringify(ses));
+        empezar();
+      } catch (e) {
+        if (!e.codigo) console.error(e);
+        ses = null;
+        error(textoError(e)); boton.disabled = false;
+      }
+    };
+  }
+
+  // Primera vez en este dispositivo: decide qué pasa con lo que ya había en el navegador
+  async function primerIngreso() {
+    if (recuperar()) return;
+    const locales = db.alumnos.length + db.cursos.length + db.pagos.length;
+    const nube = await pedir("GET", "/api/datos?desde=0");
+    const vacia = !nube.registros.some((r) => r[0] !== "config" && r[3]);
+    const subirLocal = vacia && locales > 0 && confirm(`Este dispositivo tiene ${db.alumnos.length} alumnos y ${db.pagos.length} pagos cargados.\n\nAceptar: subirlos a la nube.\nCancelar: empezar con la nube vacía (si eran datos de prueba).`);
+    if (!subirLocal) {
+      if (locales) localStorage.setItem(RESPALDO_KEY, JSON.stringify(db)); // no se pierde: queda para descargar en Ajustes
+      const config = db.config;
+      db = defaultData();
+      if (vacia) db.config = config; else db.config = {}; // los ajustes de la nube mandan
+    }
+  }
+  function empezar() {
+    document.body.classList.remove("sin-sesion");
+    mostrar("guardando");
+    sincronizar().then((ok) => {
+      if (!ses) return;
+      if (!ok && !cursor && !base.size && !localStorage.getItem(ESTADO_KEY)) {
+        // Dispositivo nuevo sin conexión: no se muestra una app vacía como si no hubiera datos
+        ses = null; localStorage.removeItem(SESION_KEY);
+        return pantallaEntrar("No se pudieron bajar los datos. Revisá la conexión y entrá de nuevo.");
+      }
+      db.config = { ...defaultData().config, ...db.config };
+      iniciada = true;
+      alEmpezar();
+      save();
+    });
+  }
+  function iniciar(fn) {
+    alEmpezar = fn;
+    document.addEventListener("visibilitychange", () => { if (!document.hidden || pendientes().length) sincronizar(); else clearTimeout(timer); });
+    window.addEventListener("online", () => sincronizar());
+    setInterval(() => { if (pintarPendiente && ses) pintar(); }, 1500);
+    if (ses && recuperar()) empezar();
+    else { ses = null; pantallaEntrar(); }
+  }
+  async function salir() {
+    await sincronizar();
+    if (pendientes().length && !confirm("Hay cambios que todavía no se guardaron en la nube y se van a perder. ¿Salir igual?")) return;
+    try { await pedir("POST", "/api/salir"); } catch { /* sin conexión: la sesión vence sola */ }
+    ses = null;
+    [SESION_KEY, ESTADO_KEY, STORAGE_KEY].forEach((k) => localStorage.removeItem(k));
+    location.reload();
+  }
+
+  /* ----- Ajustes ----- */
+  function tarjeta() {
+    if (!activa || !ses) return "";
+    const u = ses.usuario;
+    return `<div class="card">
+      <h2>Cuenta</h2>
+      <p>${esc(u.nombre)} <span class="muted">· ${esc(u.email)}</span></p>
+      <p class="muted">Los datos se guardan en la nube y se ven en todos los dispositivos donde entres con tu cuenta.</p>
+      ${u.rol === "admin" ? `<h3 class="form-sub">Personas con acceso</h3><div id="nube-usuarios" class="muted">Cargando…</div>` : ""}
+      <div class="toolbar" style="margin-top:14px">
+        ${u.rol === "admin" ? '<button class="btn bordo" id="nube-invitar">Dar acceso a otra persona</button>' : ""}
+        ${localStorage.getItem(RESPALDO_KEY) ? '<button class="btn ghost" id="nube-respaldo">Descargar lo que había antes en este dispositivo</button>' : ""}
+        <button class="btn link danger" id="nube-salir">Cerrar sesión</button>
+      </div>
+    </div>`;
+  }
+  async function listar() {
+    const el = $("#nube-usuarios");
+    if (!el) return;
+    try {
+      const { usuarios } = await pedir("GET", "/api/usuarios");
+      el.className = "";
+      el.innerHTML = usuarios.map((x) => `<div class="nube-persona"><span>${esc(x.nombre)} <span class="muted">· ${esc(x.email)}${x.rol === "admin" ? " · administra" : ""}</span></span>${x.email === ses.usuario.email ? "" : `<button class="btn link danger" data-quitar="${x.id}">Quitar acceso</button>`}</div>`).join("");
+      el.querySelectorAll("[data-quitar]").forEach((b) => (b.onclick = async () => {
+        if (!confirm("¿Quitarle el acceso a esta persona? Los datos que cargó no se borran.")) return;
+        try { await pedir("DELETE", `/api/usuarios/${b.dataset.quitar}`); toast("Acceso quitado"); } catch (e) { toast(textoError(e)); }
+        listar();
+      }));
+    } catch (e) { el.textContent = textoError(e); }
+  }
+  function enlazar() {
+    if (!$("#nube-salir")) return;
+    $("#nube-salir").onclick = salir;
+    const r = $("#nube-respaldo");
+    if (r) r.onclick = () => download(`zulana-anterior-${today()}.json`, localStorage.getItem(RESPALDO_KEY), "application/json");
+    const i = $("#nube-invitar");
+    if (i) i.onclick = () => openModal({
+      title: "Dar acceso a otra persona",
+      okText: "Crear código",
+      body: `<div class="form-grid">${field("Mail de la persona *", '<input name="email" type="email" required>', true)}
+        ${field("Permiso", '<select name="rol"><option value="usuario">Usa la app</option><option value="admin">Usa la app y administra los accesos</option></select>', true)}</div>
+        <p class="muted">Si esa persona ya tiene cuenta, el código le sirve para poner una contraseña nueva.</p>`,
+      onSubmit: (d) => { invitar(d); return false; },
+    });
+    listar();
+  }
+  async function invitar(d) {
+    try {
+      const { codigo } = await pedir("POST", "/api/invitaciones", d);
+      $("#modal").close();
+      openModal({
+        title: "Código de acceso", okText: "Copiar mensaje",
+        body: `<p>Pasale este código a <strong>${esc(d.email)}</strong>. Sirve una sola vez y vence en 7 días.</p><p class="nube-codigo">${codigo}</p>`,
+        onSubmit: () => { navigator.clipboard.writeText(`Entrá a ${location.origin}${location.pathname}, tocá "Tengo un código de acceso" y usá este código con tu mail ${d.email}: ${codigo}`).then(() => toast("Mensaje copiado")); return false; },
+      });
+    } catch (e) { toast(textoError(e)); }
+  }
+
+  return { activa, iniciar, cambio, tarjeta, enlazar, sincronizar };
+})();

@@ -15,7 +15,7 @@ App web para gestionar alumnos, cursos, inscripciones, cuotas mensuales y pagos 
 
 Abrí `index.html` en el navegador. No necesita instalación ni servidor.
 
-Los datos se guardan **en el navegador de la computadora donde se usa**. Descargá una copia de seguridad desde *Ajustes* de forma periódica, y usala también para pasar los datos a otra computadora.
+Si `nube-config.js` tiene la dirección del servidor, los datos se guardan en la nube y se entra con cuenta (ver `cloudflare/LEEME.md`). Si está vacía, se guardan **en el navegador de la computadora donde se usa**. Descargá una copia de seguridad desde *Ajustes* de forma periódica, y usala también para pasar los datos a otra computadora.
 
 ## Estructura
 
@@ -23,3 +23,5 @@ Los datos se guardan **en el navegador de la computadora donde se usa**. Descarg
 - `styles.css` – estilos (bordó con detalles en dorado)
 - `app.js` – lógica de la app
 - `logos.js` – logo e isologo de Zulana
+- `nube.js`, `nube-config.js` – cuenta y sincronización con la nube
+- `cloudflare/` – servidor y base de datos
