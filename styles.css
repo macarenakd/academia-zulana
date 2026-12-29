@@ -509,11 +509,11 @@ dialog.popup .modal-actions { display: none !important; }
   td.acciones-pago .btn { width: 100%; margin: 0; }
 }
 
-/* Botón Anular del pago: dorado, como la rayita bajo los nombres */
+/* Botón Anular del pago: blanco, letra bordó y borde dorado */
 td.actions .btn.link.danger[data-act="borrar-pago"],
 td.actions .btn.link.danger[data-act="borrar-pago"]:hover {
-  background: var(--dorado); border: 1px solid var(--dorado); color: #fff; border-radius: 99px;
+  background: #fff; border: 1.5px solid var(--dorado); color: var(--bordo); border-radius: 99px;
   padding: 6px 12px; margin-left: 4px; box-shadow: 0 1px 3px rgba(60, 55, 55, .3);
 }
-td.actions .btn.link.danger[data-act="borrar-pago"]:hover { background: #b08d43; border-color: #b08d43; }
+td.actions .btn.link.danger[data-act="borrar-pago"]:hover { background: #fbf6ea; }
 @media (max-width: 860px) { td.actions .btn.link.danger[data-act="borrar-pago"] { margin: 0; padding: 10px 12px; } }
