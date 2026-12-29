@@ -179,7 +179,7 @@ const Nube = (() => {
   // No se redibuja la pantalla mientras alguien escribe o tiene una ventana abierta
   function pintar() {
     const f = document.activeElement;
-    const ocupado = $("#modal").open || currentView === "ajustes" || (f && $("#app").contains(f) && /^(INPUT|SELECT|TEXTAREA)$/.test(f.tagName));
+    const ocupado = $("#modal").open || ["ajustes", "movimientos"].includes(currentView) || (f && $("#app").contains(f) && /^(INPUT|SELECT|TEXTAREA)$/.test(f.tagName));
     pintarPendiente = ocupado;
     if (!ocupado) render();
   }
@@ -190,6 +190,7 @@ const Nube = (() => {
     estado = e;
     const el = $("#nube-estado");
     el.hidden = !ses;
+    $("#tab-movimientos").hidden = !ses || !esTitular();
     el.className = `nube-estado ${e}`;
     el.textContent = TEXTOS[e] || "";
   }
@@ -303,6 +304,7 @@ const Nube = (() => {
       <div class="toolbar" style="margin-top:14px">
         ${u.rol === "admin" ? '<button class="btn bordo" id="nube-invitar">Dar acceso a otra persona</button>' : ""}
         ${localStorage.getItem(RESPALDO_KEY) ? '<button class="btn ghost" id="nube-respaldo">Descargar lo que había antes en este dispositivo</button>' : ""}
+        ${u.rol === "admin" ? '<button class="btn ghost" data-go="movimientos">Ver movimientos</button>' : ""}
         <button class="btn link danger" id="nube-salir">Cerrar sesión</button>
       </div>
     </div>`;
@@ -321,7 +323,113 @@ const Nube = (() => {
       }));
     } catch (e) { el.textContent = textoError(e); }
   }
+  /* ----- Movimientos (solo titular) ----- */
+  const filtro = { usuario: "", col: "", q: "" };
+  const TIPOS = { pagos: "Pagos", inscripciones: "Inscripciones", alumnos: "Alumnos", cursos: "Cursos", config: "Ajustes", accesos: "Accesos" };
+  const CAMPOS = {
+    nombre: "nombre", apellido: "apellido", dni: "DNI", fechaNacimiento: "fecha de nacimiento", nacionalidad: "nacionalidad", domicilio: "domicilio", localidad: "localidad",
+    telefono: "celular", telTutor: "celular del tutor", telUrgencias: "celular de urgencias", email: "mail", comoConocio: "cómo nos conoció", enfermedad: "enfermedad", medicacion: "medicación", notas: "notas",
+    cuotaMensual: "cuota mensual", matricula: "matrícula", duracionMeses: "duración en meses", horario: "horario", descripcion: "descripción", tipoHorario: "tipo de horario",
+    fechaInicio: "fecha de comienzo", fechaInscripcion: "fecha de inscripción", estado: "estado", activo: "estado", cursoId: "curso", monto: "monto", fecha: "fecha", metodo: "medio de pago", nota: "observaciones",
+  };
+  const CONFIG = {
+    diaVencimiento: "el día de vencimiento", recargos: "los recargos", recargosDesde: "desde cuándo se aplican los recargos", mailAcademia: "el mail de la academia", redondeo: "el redondeo de los aumentos", msgAumento: "el mensaje de aumento",
+    formUrl: "la conexión del formulario online", formClave: "la clave del formulario online", hostUrl: "la conexión de los recibos por mail", hostClave: "la clave de los recibos por mail",
+  };
+  const valor = (k, v) => {
+    if (k === "activo") return v === false ? "Inactivo" : "Activo";
+    if (v === undefined || v === null || v === "") return "vacío";
+    if (["cuotaMensual", "matricula", "monto"].includes(k)) return money(v);
+    if (k === "cursoId") return cursoById(v)?.nombre || "otro curso";
+    if (/^\d{4}-\d\d-\d\d$/.test(v)) return fmtDate(v);
+    return String(v);
+  };
+  const diferencias = (a, d) => Object.keys(CAMPOS)
+    .filter((k) => valor(k, a[k]) !== valor(k, d[k]))
+    .map((k) => `${CAMPOS[k]}: ${valor(k, a[k])} → ${valor(k, d[k])}`).join(" · ");
+  // Devuelve [acción, detalle] en palabras
+  function describir(m) {
+    const a = m.antes ? JSON.parse(m.antes) : null, d = m.despues ? JSON.parse(m.despues) : null, x = d || a || {};
+    const editar = (que) => [que, diferencias(a, d)];
+    if (m.col === "pagos") {
+      const curso = cursoById(inscById(x.inscripcionId)?.cursoId)?.nombre;
+      const que = [x.periodo === "matricula" ? "Inscripción" : `Cuota de ${periodLabel(x.periodo)}`, curso, money(x.monto), x.metodo].filter(Boolean).join(" · ");
+      if (!a) return [x.periodo === "matricula" ? "Cobró la inscripción" : "Cobró una cuota", que];
+      if (!d) return ["Anuló un pago", que];
+      if (JSON.stringify(a.enviado) !== JSON.stringify(d.enviado) && d.enviado) return ["Envió el recibo por mail", `${que} · a ${d.enviado.a}`];
+      if (a.fecha !== d.fecha) return ["Cambió la fecha de un pago", `${que} · ${diferencias(a, d)}`];
+      return ["Modificó un pago", `${que} · ${diferencias(a, d)}`];
+    }
+    if (m.col === "inscripciones") {
+      const curso = cursoById(x.cursoId)?.nombre || "";
+      if (!a) return ["Inscribió a un curso", [curso, `cuota ${money(x.cuotaMensual)}`].filter(Boolean).join(" · ")];
+      if (!d) return ["Eliminó una inscripción", curso];
+      const dif = diferencias(a, d), na = (a.aumentos || []).length, nd = (d.aumentos || []).length;
+      if (nd > na) { const u = d.aumentos[nd - 1]; return ["Aumento de cuota", [curso, u.estado === "aplicado" ? `${money(u.anterior)} → ${money(u.monto)} desde ${periodLabel(u.desde)} por IPC` : `sin aumento en ${periodLabel(u.desde)}`].filter(Boolean).join(" · ")]; }
+      if (!dif && (JSON.stringify(a.aumentos) !== JSON.stringify(d.aumentos) || JSON.stringify(a.avisos) !== JSON.stringify(d.avisos))) return ["Avisó un aumento por WhatsApp", curso];
+      return ["Modificó una inscripción", [curso, dif].filter(Boolean).join(" · ")];
+    }
+    if (m.col === "alumnos") return !a ? ["Creó un alumno", x.dni ? `DNI ${x.dni}` : ""] : !d ? ["Eliminó un alumno", x.dni ? `DNI ${x.dni}` : ""] : editar("Modificó los datos de un alumno");
+    if (m.col === "cursos") return !a ? ["Creó un curso", `${x.nombre} · cuota ${money(x.cuotaMensual)}`] : !d ? ["Eliminó un curso", x.nombre] : ["Modificó un curso", [x.nombre, diferencias(a, d)].filter(Boolean).join(" · ")];
+    if (m.col === "config") {
+      const simple = (j) => (j && typeof j.v !== "object" ? valor("", j.v) : null);
+      const va = simple(a), vd = simple(d);
+      return ["Cambió los ajustes", (CONFIG[m.reg] || m.reg) + (["diaVencimiento", "recargosDesde", "mailAcademia", "redondeo"].includes(m.reg) && va && vd ? `: ${va} → ${vd}` : "")];
+    }
+    return { entrar: ["Entró a la app", ""], crear: ["Creó su cuenta", x.email], invitar: ["Dio un código de acceso", x.email], quitar: ["Quitó el acceso", `${x.nombre} · ${x.email}`] }[m.reg] || [m.reg, ""];
+  }
+  const EN_BLOQUE = { pagos: "pagos", inscripciones: "inscripciones", alumnos: "alumnos", cursos: "cursos", config: "ajustes" };
+  // Muchos cambios iguales de una sola vez (restaurar una copia, borrar todo) llegan en un renglón
+  const renglon = (m) => {
+    if (m.bloque && !filtro.q.trim()) return { ...m, alumno: "", accion: `${m.antes ? (m.despues ? "Modificó" : "Eliminó") : "Cargó"} ${m.bloque} ${EN_BLOQUE[m.col]} de una vez`, detalle: "" };
+    const [accion, detalle] = describir(m);
+    // Los aumentos por IPC los aplica la app sola, desde el dispositivo que esté abierto
+    return { ...m, accion, detalle, nombre: accion === "Aumento de cuota" ? "Automático" : m.nombre };
+  };
+  let movs = [], pedido = 0;
+  function vistaMovimientos() {
+    if (!activa || !esTitular()) return "";
+    return `<div class="view-head"><h1>Movimientos</h1>
+      <div class="toolbar">
+        <input type="search" id="mv-q" placeholder="Buscar alumno" value="${esc(filtro.q)}">
+        <select id="mv-usuario" aria-label="Usuario"><option value="">Todos los usuarios</option></select>
+        <select id="mv-col" aria-label="Tipo"><option value="">Todo</option>${Object.entries(TIPOS).map(([k, t]) => `<option value="${k}" ${filtro.col === k ? "selected" : ""}>${t}</option>`).join("")}</select>
+      </div></div>
+      <p class="muted">Quién hizo cada cosa y cuándo. Lo anota el servidor según la cuenta con la que se entró, y no se puede borrar desde la app.</p>
+      <div class="card" id="mv-lista"><div class="empty">Cargando…</div></div>`;
+  }
+  async function cargarMovs(mas = false) {
+    const el = $("#mv-lista"), yo = ++pedido;
+    if (!el) return;
+    try {
+      const p = new URLSearchParams(filtro);
+      if (mas && movs.length) p.set("antes", movs[movs.length - 1].id);
+      const r = await pedir("GET", `/api/movimientos?${p}`);
+      if (yo !== pedido || !el.isConnected) return;
+      movs = mas ? [...movs, ...r.movimientos] : r.movimientos;
+      $("#mv-usuario").innerHTML = `<option value="">Todos los usuarios</option>${r.usuarios.map((u) => `<option value="${u.id}" ${String(u.id) === filtro.usuario ? "selected" : ""}>${esc(u.nombre)}</option>`).join("")}`;
+      const hora = new Intl.DateTimeFormat("es-AR", { day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit", hour12: false });
+      el.innerHTML = movs.length ? `<div class="table-wrap"><table class="tabla-movs"><thead><tr><th>Fecha y hora</th><th>Usuario</th><th>Movimiento</th><th>Alumno</th><th>Detalle</th></tr></thead><tbody>
+        ${movs.map(renglon).map((m) => `<tr><td>${hora.format(m.fecha).replace(",", "")}</td><td><strong>${esc(m.nombre)}</strong></td><td>${esc(m.accion)}</td><td>${esc(m.alumno || "—")}</td><td>${esc(m.detalle || "—")}</td></tr>`).join("")}
+        </tbody></table></div>${r.mas ? '<p><button class="btn ghost" id="mv-mas">Ver más</button></p>' : ""}` : '<div class="empty">No hay movimientos para mostrar.</div>';
+      etiquetarTablas(el);
+      const b = $("#mv-mas");
+      if (b) b.onclick = () => { b.disabled = true; cargarMovs(true); };
+    } catch (e) {
+      if (yo === pedido && el.isConnected) el.innerHTML = `<div class="empty">${esc(textoError(e))}</div>`;
+    }
+  }
+  function enlazarMovimientos() {
+    if (!$("#mv-lista")) return;
+    let t;
+    $("#mv-q").oninput = (e) => { filtro.q = e.target.value; clearTimeout(t); t = setTimeout(() => cargarMovs(), 350); };
+    $("#mv-usuario").onchange = (e) => { filtro.usuario = e.target.value; cargarMovs(); };
+    $("#mv-col").onchange = (e) => { filtro.col = e.target.value; cargarMovs(); };
+    cargarMovs();
+  }
+
   function enlazar() {
+    enlazarMovimientos();
     if (!$("#nube-salir")) return;
     $("#nube-salir").onclick = salir;
     const r = $("#nube-respaldo");
@@ -352,5 +460,5 @@ const Nube = (() => {
   // Los cuatro números del Panel y los totales de Pagos los ve solo quien administra la app
   const esTitular = () => !activa || ses?.usuario.rol === "admin";
 
-  return { activa, esTitular, iniciar, cambio, tarjeta, enlazar, sincronizar };
+  return { activa, esTitular, vistaMovimientos, iniciar, cambio, tarjeta, enlazar, sincronizar };
 })();

@@ -18,3 +18,4 @@ La app sigue publicada en GitHub Pages. Este servidor guarda los datos en una ba
 - Sin conexión se puede seguir cargando; se envía al volver.
 - La contraseña no sale del dispositivo: se manda una clave derivada y en la base queda solo su hash.
 - Solo se crean cuentas con un código de un solo uso. El mismo código sirve para cambiar una contraseña olvidada.
+- Cada cambio queda anotado en `movimientos` con el usuario de la sesión. Solo lo lee la titular y la app no tiene forma de borrarlo.

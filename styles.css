@@ -537,3 +537,10 @@ body.sin-sesion main { max-width: 440px; margin: 0 auto; padding: 48px 16px; }
 .nube-persona { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; padding: 6px 0; border-bottom: 1px solid var(--linea); }
 .nube-codigo { font-size: 20px; letter-spacing: 1px; color: var(--bordo); text-align: center; word-break: break-all; user-select: all; }
 @media (max-width: 860px) { .nube-estado { margin: 0; padding: 4px 16px; text-align: center; } }
+
+/* ---------- Movimientos ---------- */
+.tabs button[hidden] { display: none; }
+.tabla-movs td:first-child { white-space: nowrap; }
+.tabla-movs td:last-child { overflow-wrap: anywhere; }
+/* En el celular no entra una pestaña más: se abre desde Ajustes */
+@media (max-width: 860px) { #tab-movimientos { display: none; } }
