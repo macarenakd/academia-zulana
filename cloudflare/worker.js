@@ -239,6 +239,23 @@ const AGRUPAR = `UPDATE movimientos SET bloque = CASE WHEN id = g.ultimo THEN g.
     WHERE rev = (SELECT valor FROM meta WHERE clave = 'rev') GROUP BY 1, 2, 3 HAVING COUNT(*) > 10) g
   WHERE rev = (SELECT valor FROM meta WHERE clave = 'rev') AND col = g.c AND (antes IS NULL) = g.a AND (despues IS NULL) = g.d`;
 
+// Quien no es titular no puede borrar datos de más de MAX_BORRADOS alumnos (o cursos) en 10 minutos.
+// Se cuenta por alumno porque borrar uno se lleva también sus inscripciones y pagos.
+const MAX_BORRADOS = 10;
+const CONTAR_BORRADOS = `SELECT COUNT(DISTINCT CASE x.col
+      WHEN 'inscripciones' THEN x.json ->> 'alumnoId'
+      WHEN 'pagos' THEN coalesce(
+        (SELECT i.json ->> 'alumnoId' FROM registros i WHERE i.col = 'inscripciones' AND i.id = x.json ->> 'inscripcionId'),
+        (SELECT m.antes ->> 'alumnoId' FROM movimientos m WHERE m.fecha > ?3 AND m.usuario = ?2 AND m.col = 'inscripciones' AND m.reg = x.json ->> 'inscripcionId' AND m.despues IS NULL),
+        x.json ->> 'inscripcionId')
+      ELSE x.id END) AS n
+  FROM (
+    SELECT r.col, r.id, r.json FROM json_each(?1) j JOIN registros r ON r.col = j.value ->> 'col' AND r.id = j.value ->> 'id'
+      WHERE j.value ->> 'json' IS NULL AND r.json IS NOT NULL
+    UNION ALL
+    SELECT col, reg, antes FROM movimientos WHERE fecha > ?3 AND usuario = ?2 AND despues IS NULL AND antes IS NOT NULL
+  ) x WHERE x.col IN ('cursos', 'alumnos', 'inscripciones', 'pagos')`;
+
 async function guardar(req, DB, u) {
   const { cambios } = await cuerpo(req);
   if (!Array.isArray(cambios) || !cambios.length || cambios.length > MAX_CAMBIOS) throw new Falla(400, "formato");
@@ -255,6 +272,10 @@ async function guardar(req, DB, u) {
   // lo demás se devuelve como no aceptado y el dispositivo lo combina y reintenta.
   // En el mismo paso queda anotado quién hizo cada cambio, según su sesión.
   const datos = JSON.stringify(filas), ahora = Date.now();
+  if (u.rol !== "admin" && filas.some((f) => f.json === null && f.col !== "config")) {
+    const { n } = await DB.prepare(CONTAR_BORRADOS).bind(datos, u.id, ahora - 600000).first();
+    if (n > MAX_BORRADOS) throw new Falla(403, "masivo");
+  }
   const ponerAlumno = DB.prepare(PONER_ALUMNO);
   const [, , , , , , r] = await DB.batch([
     DB.prepare("UPDATE meta SET valor = valor + 1 WHERE clave = 'rev'"),

@@ -154,6 +154,7 @@ const Nube = (() => {
         return true;
       } catch (e) {
         if (e.codigo === "sesion") { ses = null; localStorage.removeItem(SESION_KEY); pantallaEntrar("Tu sesión venció. Entrá de nuevo; lo que cargaste sigue guardado."); }
+        else if (e.codigo === "masivo") recuperarBorrados();
         else { if (!e.codigo) console.error(e); mostrar(e.codigo === "red" ? "sinred" : "error"); }
         return false;
       } finally {
@@ -163,6 +164,14 @@ const Nube = (() => {
       }
     })();
     return enCurso;
+  }
+  // El servidor no deja que alguien que no es titular borre los datos de muchos alumnos juntos: lo borrado vuelve
+  function recuperarBorrados() {
+    for (const [k, j] of pendientes()) if (j === null) poner(k, JSON.parse(base.get(k)));
+    recordar();
+    otraVez = true; // para enviar el resto de los cambios
+    if (iniciada) render();
+    toast("Solo la titular puede borrar tantos datos juntos. No se borró nada.");
   }
   function programar(ms) {
     clearTimeout(timer);

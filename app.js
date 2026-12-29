@@ -837,10 +837,10 @@ function viewAjustes() {
     </div>
     <div class="card">
       <h2>Copia de seguridad</h2>
-      <p class="muted">${Nube.activa ? "Los datos ya se guardan en la nube. Igual conviene descargar una copia cada tanto. Restaurar una copia o borrar todo cambia los datos en todos los dispositivos." : "Los datos se guardan en este navegador. Descargá una copia seguido y usala para pasar los datos a otra computadora."}</p>
+      <p class="muted">${Nube.activa ? "Los datos ya se guardan en la nube. Igual conviene descargar una copia cada tanto." + (Nube.esTitular() ? " Restaurar una copia o borrar todo cambia los datos en todos los dispositivos." : "") : "Los datos se guardan en este navegador. Descargá una copia seguido y usala para pasar los datos a otra computadora."}</p>
       <div class="toolbar">
         <button class="btn dark" data-act="backup">Descargar copia</button>
-        <label class="btn ghost">Restaurar copia<input type="file" id="restore" accept="application/json" hidden></label>
+        ${Nube.esTitular() ? '<label class="btn ghost">Restaurar copia<input type="file" id="restore" accept="application/json" hidden></label>' : ""}
       </div>
       ${Nube.esTitular() ? `<hr style="border:none;border-top:1px solid var(--linea);margin:18px 0">
       <div class="toolbar">
@@ -1929,6 +1929,7 @@ function exportCSV() {
   download(`zulana-pagos${ui.pagosMes ? "-" + ui.pagosMes : ""}.csv`, csv, "text/csv;charset=utf-8");
 }
 function restoreBackup(e) {
+  if (!Nube.esTitular()) return toast("Solo la titular puede restaurar una copia");
   const file = e.target.files[0];
   if (!file) return;
   const r = new FileReader();
