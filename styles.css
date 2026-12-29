@@ -498,11 +498,22 @@ dialog.popup .modal-actions { display: none !important; }
 /* Pagos: botones alineados en columnas (Enviar/Reenviar mail con el mismo ancho) */
 @media (min-width: 861px) {
   td.acciones-pago { text-align: left; }
-  td.acciones-pago .btn { min-width: 0; text-align: center; }
-  td.acciones-pago [data-act="mail-recibo"] { min-width: 132px; }
-  td.acciones-pago [data-act="recibo"] { min-width: 86px; }
+  td.acciones-pago .btn { min-width: 0; text-align: center; padding: 5px 10px !important; margin-left: 3px !important; font-size: 13.5px; }
+  td.acciones-pago [data-act="mail-recibo"] { min-width: 112px; }
+  .tabla-pagos th, .tabla-pagos td { padding-left: 6px; padding-right: 6px; }
+  .tabla-pagos td:nth-child(5) { max-width: 100px; }
+  .tabla-pagos td:nth-child(3), .tabla-pagos td:nth-child(4) { max-width: 120px; }
 }
 @media (max-width: 860px) {
   td.acciones-pago { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
   td.acciones-pago .btn { width: 100%; margin: 0; }
 }
+
+/* Botón Anular del pago: dorado, como la rayita bajo los nombres */
+td.actions .btn.link.danger[data-act="borrar-pago"],
+td.actions .btn.link.danger[data-act="borrar-pago"]:hover {
+  background: var(--dorado); border: 1px solid var(--dorado); color: #fff; border-radius: 99px;
+  padding: 6px 12px; margin-left: 4px; box-shadow: 0 1px 3px rgba(60, 55, 55, .3);
+}
+td.actions .btn.link.danger[data-act="borrar-pago"]:hover { background: #b08d43; border-color: #b08d43; }
+@media (max-width: 860px) { td.actions .btn.link.danger[data-act="borrar-pago"] { margin: 0; padding: 10px 12px; } }

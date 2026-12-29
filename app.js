@@ -793,7 +793,7 @@ function viewPagos() {
 
 function tablaPagos(pagos, compacto) {
   if (!pagos.length) return `<div class="empty">Todavía no hay pagos registrados.</div>`;
-  return `<div class="table-wrap"><table>
+  return `<div class="table-wrap"><table class="${compacto ? "" : "tabla-pagos"}">
     <thead><tr><th>Fecha</th><th>Alumno</th>${compacto ? "" : "<th>Curso</th>"}<th>Concepto</th>${compacto ? "" : "<th>Medio</th>"}<th class="num">Monto</th>${compacto ? "" : "<th></th>"}</tr></thead>
     <tbody>${pagos
       .map((p) => {
