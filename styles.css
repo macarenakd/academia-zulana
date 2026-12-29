@@ -536,7 +536,16 @@ body.sin-sesion main { max-width: 440px; margin: 0 auto; padding: 48px 16px; }
 .entrar-error:empty { display: none; }
 .nube-persona { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; padding: 6px 0; border-bottom: 1px solid var(--linea); }
 .nube-codigo { font-size: 20px; letter-spacing: 1px; color: var(--bordo); text-align: center; word-break: break-all; user-select: all; }
-@media (max-width: 860px) { .nube-estado { margin: 0; padding: 4px 16px; text-align: center; } }
+.nube-salir { flex: none; margin-top: -20px; padding: 11px 16px; background: none; border: none; border-radius: 10px; font: inherit; font-size: 15px; text-align: left; color: var(--gris); cursor: pointer; transition: .15s; }
+.nube-salir:hover { color: var(--bordo); background: var(--bordo-soft); }
+.nube-salir[hidden] { display: none; }
+@media (max-width: 860px) {
+  /* En el celular abajo está el menú: queda arriba a la izquierda, siempre a mano */
+  .sidebar { display: grid; grid-template-columns: 1fr auto 1fr; padding-left: 8px; padding-right: 8px; }
+  .logo { grid-area: 1 / 2; }
+  .nube-estado { grid-area: 1 / 3; margin: 0; padding: 0 0 0 8px; text-align: right; font-size: 11px; line-height: 1.25; }
+  .nube-salir { grid-area: 1 / 1; justify-self: start; margin: 0; min-height: 44px; padding: 6px 8px; font-size: 13px; white-space: nowrap; }
+}
 
 /* ---------- Movimientos ---------- */
 .tabs button[hidden] { display: none; }
