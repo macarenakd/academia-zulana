@@ -1,6 +1,6 @@
 # Datos en la nube (Cloudflare)
 
-La app sigue publicada en GitHub Pages. Este servidor guarda los datos en una base D1 para que se vean iguales en todos los dispositivos.
+La app sigue publicada en GitHub Pages, en https://app.academiazulana.com (archivo `CNAME`). Este servidor guarda los datos en una base D1 para que se vean iguales en todos los dispositivos.
 
 - `worker.js`: el servidor. `schema.sql`: las tablas. `wrangler.toml`: la configuración (sin contraseñas).
 - `../nube.js`: la parte de la app que sincroniza. `../nube-config.js`: la dirección del servidor. Si está vacía, la app guarda solo en el navegador.
