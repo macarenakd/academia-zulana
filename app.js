@@ -499,12 +499,12 @@ function viewPanel() {
   <div class="view-head">
     <h1>Panel</h1>
   </div>
-  <div class="kpis">
+  ${Nube.esTitular() ? `<div class="kpis">
     <div class="kpi dark"><div class="label">Cobrado en ${MESES[new Date().getMonth()]}</div><div class="value">${money(cobradoMes)}</div></div>
     <div class="kpi"><div class="label">Alumnos activos</div><div class="value">${activos}</div></div>
     <div class="kpi gold"><div class="label">Cuotas vencidas</div><div class="value">${vencidas.length}</div></div>
     <div class="kpi"><div class="label">Deuda total</div><div class="value">${money(deudaTotal)}</div></div>
-  </div>
+  </div>` : ""}
   ${db.inscripciones.length ? cardAumentos() : ""}
   <div class="grid-2">
     <div class="card">
@@ -786,10 +786,10 @@ function viewPagos() {
       <button class="btn bordo" data-act="nuevo-pago">+ Registrar pago</button>
     </div>
   </div>
-  <div class="kpis">
+  ${Nube.esTitular() ? `<div class="kpis">
     <div class="kpi dark"><div class="label">Total ${ui.pagosMes ? periodLabel(ui.pagosMes) : "histórico"}</div><div class="value">${money(total)}</div></div>
     ${Object.entries(porMetodo).map(([m, v]) => `<div class="kpi"><div class="label">${esc(m)}</div><div class="value">${money(v)}</div></div>`).join("")}
-  </div>
+  </div>` : ""}
   <div class="card">${tablaPagos(pagos, false)}</div>`;
 }
 
