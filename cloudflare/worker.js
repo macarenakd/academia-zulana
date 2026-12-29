@@ -66,6 +66,7 @@ async function ruta(req, DB) {
   if (r === "POST /api/datos") return guardar(req, DB, u);
 
   if (u.rol !== "admin") throw new Falla(403, "permiso");
+  if (r === "GET /api/movimientos") return movimientos(url, DB);
   if (r === "GET /api/usuarios") {
     const { results } = await DB.prepare("SELECT id, email, nombre, rol FROM usuarios ORDER BY nombre").all();
     return { usuarios: results };
@@ -75,9 +76,11 @@ async function ruta(req, DB) {
     const email = normEmail(d.email);
     if (!EMAIL.test(email)) throw new Falla(400, "email");
     const codigo = azar(10);
+    const rol = d.rol === "admin" ? "admin" : "usuario";
     await DB.batch([
       DB.prepare("DELETE FROM invitaciones WHERE email = ? OR vence < ?").bind(email, Date.now()),
-      DB.prepare("INSERT INTO invitaciones (hash, email, rol, vence) VALUES (?, ?, ?, ?)").bind(await sha(codigo), email, d.rol === "admin" ? "admin" : "usuario", Date.now() + INVITACION),
+      DB.prepare("INSERT INTO invitaciones (hash, email, rol, vence) VALUES (?, ?, ?, ?)").bind(await sha(codigo), email, rol, Date.now() + INVITACION),
+      anotar(DB, u, "invitar", { email, rol }),
     ]);
     return { codigo };
   }
@@ -85,10 +88,13 @@ async function ruta(req, DB) {
   if (m) {
     const id = Number(m[1]);
     if (id === u.id) throw new Falla(400, "propio");
+    const x = await DB.prepare("SELECT email, nombre FROM usuarios WHERE id = ?").bind(id).first();
+    if (!x) throw new Falla(404, "ruta");
     await DB.batch([
       DB.prepare("DELETE FROM invitaciones WHERE email = (SELECT email FROM usuarios WHERE id = ?)").bind(id),
       DB.prepare("DELETE FROM sesiones WHERE usuario = ?").bind(id),
       DB.prepare("DELETE FROM usuarios WHERE id = ?").bind(id),
+      anotar(DB, u, "quitar", x),
     ]);
     return { ok: true };
   }
@@ -106,12 +112,33 @@ async function cuerpo(req) {
   throw new Falla(400, "formato");
 }
 
+/* ---------- Registro de movimientos ---------- */
+const anotar = (DB, u, accion, dato) =>
+  DB.prepare("INSERT INTO movimientos (fecha, usuario, nombre, col, reg, despues) VALUES (?, ?, ?, 'accesos', ?, ?)").bind(Date.now(), u.id, u.nombre, accion, JSON.stringify(dato));
+
+const MOVS = 100;
+const SIN_ACENTOS = `lower(${["Áa", "áa", "Ée", "ée", "Íi", "íi", "Óo", "óo", "Úu", "úu", "Üu", "üu", "Ññ", "ñn"].reduce((e, [de, a]) => `replace(${e}, '${de}', '${a}')`, "alumno")})`;
+async function movimientos(url, DB) {
+  const p = (k) => url.searchParams.get(k) || "";
+  const donde = [], v = [];
+  if (Number(p("antes"))) { donde.push("id < ?"); v.push(Number(p("antes"))); }
+  if (Number(p("usuario"))) { donde.push("usuario = ?"); v.push(Number(p("usuario"))); }
+  if (p("col")) { donde.push("col = ?"); v.push(p("col")); }
+  for (const w of p("q").normalize("NFD").replace(/[\u0300-\u036f,]/g, "").toLowerCase().trim().split(/\s+/).filter(Boolean).slice(0, 5)) { donde.push(`instr(${SIN_ACENTOS}, ?) > 0`); v.push(w); }
+  if (!p("q").trim()) donde.push("bloque IS NOT 0"); // buscando un alumno se ven también los que van en bloque
+  const [m, u] = await DB.batch([
+    DB.prepare(`SELECT id, rev, fecha, usuario, nombre, col, reg, antes, despues, alumno, bloque FROM movimientos ${donde.length ? "WHERE " + donde.join(" AND ") : ""} ORDER BY id DESC LIMIT ${MOVS}`).bind(...v),
+    DB.prepare("SELECT usuario AS id, nombre, MAX(id) FROM movimientos GROUP BY usuario ORDER BY nombre"),
+  ]);
+  return { movimientos: m.results, mas: m.results.length === MOVS, usuarios: u.results.map((x) => ({ id: x.id, nombre: x.nombre })) };
+}
+
 /* ---------- Cuentas ---------- */
 async function sesion(req, DB) {
   const t = (req.headers.get("Authorization") || "").match(/^Bearer ([0-9a-f]{64})$/);
   if (!t) throw new Falla(401, "sesion");
   const hash = await sha(t[1]);
-  const u = await DB.prepare("SELECT u.id, u.rol, s.vence FROM sesiones s JOIN usuarios u ON u.id = s.usuario WHERE s.hash = ? AND s.vence > ?").bind(hash, Date.now()).first();
+  const u = await DB.prepare("SELECT u.id, u.rol, u.nombre, s.vence FROM sesiones s JOIN usuarios u ON u.id = s.usuario WHERE s.hash = ? AND s.vence > ?").bind(hash, Date.now()).first();
   if (!u) throw new Falla(401, "sesion");
   // Se renueva sola mientras se use
   if (u.vence - Date.now() < SESION / 2) await DB.prepare("UPDATE sesiones SET vence = ? WHERE hash = ?").bind(Date.now() + SESION, hash).run();
@@ -150,6 +177,7 @@ async function entrar(req, DB) {
   const h = await sha((u ? u.sal : "-") + d.clave);
   if (!u || !iguales(h, u.hash)) throw new Falla(401, "datos");
   await ok();
+  await anotar(DB, u, "entrar", { email }).run();
   return { token: await nuevaSesion(DB, u.id), usuario: { email: u.email, nombre: u.nombre, rol: u.rol } };
 }
 
@@ -172,6 +200,7 @@ async function alta(req, DB) {
   ).bind(email, nombre, inv.rol, sal, await sha(sal + d.clave), Date.now()).first();
   await DB.prepare("DELETE FROM sesiones WHERE usuario = ?").bind(u.id).run();
   await ok();
+  await anotar(DB, { id: u.id, nombre }, "crear", { email, rol: inv.rol }).run();
   return { token: await nuevaSesion(DB, u.id), usuario: { email, nombre, rol: inv.rol } };
 }
 
@@ -185,6 +214,30 @@ async function leer(url, DB) {
   const hasta = f.length ? f[f.length - 1].rev : desde;
   return `{"hasta":${hasta},"mas":${mas},"registros":[${f.map((x) => `[${JSON.stringify(x.col)},${JSON.stringify(x.id)},${x.rev},${x.json ?? "null"}]`).join(",")}]}`;
 }
+
+// El IPC y el estado del envío de mails cambian solos, y algunos ajustes se completan solos la primera vez: no son movimientos de nadie. De las claves no se guarda el valor.
+const ANOTAR_CAMBIOS = `INSERT INTO movimientos (rev, fecha, usuario, nombre, col, reg, antes, despues)
+  SELECT (SELECT valor FROM meta WHERE clave = 'rev'), ?4, ?2, ?3, j.value ->> 'col', j.value ->> 'id',
+    CASE WHEN j.value ->> 'id' IN ('formClave', 'hostClave') THEN NULL ELSE r.json END,
+    CASE WHEN j.value ->> 'id' IN ('formClave', 'hostClave') THEN NULL ELSE j.value ->> 'json' END
+  FROM json_each(?1) j LEFT JOIN registros r ON r.col = j.value ->> 'col' AND r.id = j.value ->> 'id'
+  WHERE (r.rev IS NULL OR r.rev = (j.value ->> 'base'))
+    AND r.json IS NOT (j.value ->> 'json')
+    AND NOT (j.value ->> 'col' = 'config' AND j.value ->> 'id' IN ('ipc', 'hostEstado', 'formVersion', 'academia'))
+    AND NOT (r.json IS NULL AND j.value ->> 'id' IN ('formClave', 'hostClave', 'diaVencimiento', 'recargosDesde'))`;
+const PONER_ALUMNO = `UPDATE movimientos SET alumno = (
+    SELECT trim(coalesce(a.json ->> 'apellido', '') || ', ' || coalesce(a.json ->> 'nombre', ''), ', ') FROM registros a
+    WHERE a.col = 'alumnos' AND a.id = CASE movimientos.col
+      WHEN 'alumnos' THEN movimientos.reg
+      WHEN 'inscripciones' THEN coalesce(movimientos.despues, movimientos.antes) ->> 'alumnoId'
+      WHEN 'pagos' THEN (SELECT i.json ->> 'alumnoId' FROM registros i WHERE i.col = 'inscripciones' AND i.id = coalesce(movimientos.despues, movimientos.antes) ->> 'inscripcionId')
+    END)
+  WHERE rev = (SELECT valor FROM meta WHERE clave = 'rev') AND alumno IS NULL AND col IN ('alumnos', 'inscripciones', 'pagos')`;
+// Restaurar una copia o borrar todo son cientos de cambios: se muestran como un solo renglón
+const AGRUPAR = `UPDATE movimientos SET bloque = CASE WHEN id = g.ultimo THEN g.n ELSE 0 END
+  FROM (SELECT col AS c, antes IS NULL AS a, despues IS NULL AS d, COUNT(*) AS n, MAX(id) AS ultimo FROM movimientos
+    WHERE rev = (SELECT valor FROM meta WHERE clave = 'rev') GROUP BY 1, 2, 3 HAVING COUNT(*) > 10) g
+  WHERE rev = (SELECT valor FROM meta WHERE clave = 'rev') AND col = g.c AND (antes IS NULL) = g.a AND (despues IS NULL) = g.d`;
 
 async function guardar(req, DB, u) {
   const { cambios } = await cuerpo(req);
@@ -200,13 +253,20 @@ async function guardar(req, DB, u) {
   });
   // Todo en una transacción. Solo se guarda lo que partió de la última versión;
   // lo demás se devuelve como no aceptado y el dispositivo lo combina y reintenta.
-  const [, , r] = await DB.batch([
+  // En el mismo paso queda anotado quién hizo cada cambio, según su sesión.
+  const datos = JSON.stringify(filas), ahora = Date.now();
+  const ponerAlumno = DB.prepare(PONER_ALUMNO);
+  const [, , , , , , r] = await DB.batch([
     DB.prepare("UPDATE meta SET valor = valor + 1 WHERE clave = 'rev'"),
+    DB.prepare(ANOTAR_CAMBIOS).bind(datos, u.id, u.nombre, ahora),
+    ponerAlumno, // antes de guardar, por si se está borrando el alumno
     DB.prepare(`INSERT INTO registros (col, id, json, rev, por, fecha)
       SELECT j.value ->> 'col', j.value ->> 'id', j.value ->> 'json', (SELECT valor FROM meta WHERE clave = 'rev'), ?2, ?3
       FROM json_each(?1) j
       WHERE NOT EXISTS (SELECT 1 FROM registros r WHERE r.col = j.value ->> 'col' AND r.id = j.value ->> 'id' AND r.rev <> (j.value ->> 'base'))
-      ON CONFLICT (col, id) DO UPDATE SET json = excluded.json, rev = excluded.rev, por = excluded.por, fecha = excluded.fecha`).bind(JSON.stringify(filas), u.id, Date.now()),
+      ON CONFLICT (col, id) DO UPDATE SET json = excluded.json, rev = excluded.rev, por = excluded.por, fecha = excluded.fecha`).bind(datos, u.id, ahora),
+    ponerAlumno, // y después, por si se está creando
+    DB.prepare(AGRUPAR),
     DB.prepare("SELECT col, id, rev FROM registros WHERE rev = (SELECT valor FROM meta WHERE clave = 'rev')"),
   ]);
   return { rev: r.results[0]?.rev ?? null, aceptados: r.results.map((x) => [x.col, x.id]) };

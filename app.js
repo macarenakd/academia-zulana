@@ -465,7 +465,7 @@ function go(view) {
 }
 function render() {
   if (autoAplicarAumentos()) save();
-  const views = { panel: viewPanel, alumnos: viewAlumnos, cursos: viewCursos, cuotas: viewCuotas, pagos: viewPagos, ajustes: viewAjustes };
+  const views = { panel: viewPanel, alumnos: viewAlumnos, cursos: viewCursos, cuotas: viewCuotas, pagos: viewPagos, ajustes: viewAjustes, movimientos: Nube.vistaMovimientos };
   $("#app").innerHTML = views[currentView]();
   etiquetarTablas($("#app"));
   bind();
