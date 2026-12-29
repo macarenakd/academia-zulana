@@ -23,5 +23,6 @@ Si `nube-config.js` tiene la dirección del servidor, los datos se guardan en la
 - `styles.css` – estilos (bordó con detalles en dorado)
 - `app.js` – lógica de la app
 - `logos.js` – logo e isologo de Zulana
+- `manifest.webmanifest`, `iconos/` – nombre e ícono al instalarla en el celular o la computadora
 - `nube.js`, `nube-config.js` – cuenta y sincronización con la nube
 - `cloudflare/` – servidor y base de datos
