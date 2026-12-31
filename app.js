@@ -1290,6 +1290,8 @@ function fechaISO(s) {
   if (m) return `${m[3].length === 2 ? "20" + m[3] : m[3]}-${m[2].padStart(2, "0")}-${m[1].padStart(2, "0")}`;
   return "";
 }
+// "4/12/2026 8:01:40" → "2026-12-04 08:01:40", para ordenar por fecha y hora
+const ordenFecha = (s) => `${fechaISO(s)} ${(String(s || "").match(/\d{1,2}:\d{2}(:\d{2})?/) || [""])[0].padStart(8, "0")}`;
 const titulo = (s) => String(s || "").toLowerCase().replace(/(^|\s)\S/g, (c) => c.toUpperCase());
 async function buscarFormularioOnline(form) {
   const res = $("#al-online-res");
@@ -1318,7 +1320,8 @@ async function buscarFormularioOnline(form) {
       if (data.error === "sin-columna") { res.innerHTML = `<p class="muted">La planilla no tiene ninguna columna con “Nombre” en el título, así que no puedo buscar. Revisá la planilla de respuestas.</p>`; return; }
       if (data.error) throw new Error(data.error === "clave" ? "La clave no coincide con la del script." : data.error);
       version = data.v || 1;
-      filas = (data.rows || []).map(mapearFila);
+      // La planilla tiene varias pestañas (respuestas nuevas y viejas): primero la inscripción más reciente
+      filas = (data.rows || []).map(mapearFila).sort((a, b) => ordenFecha(b._fecha).localeCompare(ordenFecha(a._fecha)));
       if (filas.length) { parecido = k > 0 && intento !== dni; break; }
     }
     if (parecido) {
